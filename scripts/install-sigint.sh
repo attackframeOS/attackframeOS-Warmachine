@@ -95,13 +95,9 @@ if ((TOOLS)); then
     log "installing RfCat (YARD Stick One) from PyPI"
     pip3 install --break-system-packages rfcat >/dev/null 2>&1 || warn "rfcat install failed (pip3 install --break-system-packages rfcat)"
   fi
-  # Hak5 duckencoder.jar (optional — af-ducky also has a built-in encoder)
-  if ((PKGS)) && [[ ! -f /usr/share/attackframe/duckencoder.jar ]]; then
-    mkdir -p /usr/share/attackframe
-    curl -fsSL -m 60 -o /usr/share/attackframe/duckencoder.jar \
-      https://raw.githubusercontent.com/hak5darren/USB-Rubber-Ducky/master/Encoder/duckencoder.jar 2>/dev/null \
-      || warn "duckencoder.jar download failed (af-ducky falls back to its built-in encoder)"
-  fi
+  # The legacy Hak5 duckencoder.jar is no longer hosted, so we don't fetch it. af-ducky uses
+  # its built-in DuckyScript 1.0 encoder (plus ducktoolkit); drop a jar at
+  # /usr/share/attackframe/duckencoder.jar, or set AF_DUCKENCODER_JAR, for extra layouts.
   # ALFA Realtek DKMS drivers: rtl8812au (apt) for the running kernel, plus the morrownr
   # out-of-kernel drivers (RTL8814AU/8821CU/8812BU) that Ubuntu doesn't package.
   if command -v dkms >/dev/null && ! { modinfo 88XXau >/dev/null 2>&1 || modinfo 8812au >/dev/null 2>&1; } \

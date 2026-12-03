@@ -7,8 +7,9 @@
 #   af-ducky new <name.txt>                                write a starter DuckyScript
 #   af-ducky layouts                                       list keyboard layouts
 #
-# Encoders used, in order: the Hak5 duckencoder.jar (needs Java), the Python ducktoolkit,
-# or a built-in DuckyScript 1.0 encoder (US layout) so it always works offline.
+# Encoders used, in order: an optional user-supplied duckencoder.jar (needs Java; set
+# AF_DUCKENCODER_JAR or drop it at /usr/share/attackframe/duckencoder.jar), the Python
+# ducktoolkit, or a built-in DuckyScript 1.0 encoder (US layout) so it always works offline.
 # DuckyScript 1.0 inject.bin runs on the classic Ducky and the 2022 Ducky; DuckyScript 3.0
 # control-flow / extensions need Hak5 Payload Studio (https://payloadstudio.hak5.org).
 #

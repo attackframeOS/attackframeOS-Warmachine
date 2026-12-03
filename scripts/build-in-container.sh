@@ -390,11 +390,10 @@ if ((SIGINT)); then
   # restore dkms autoinstall so kernel updates on the installed system rebuild our drivers
   sed -i 's/^AUTOINSTALL=.*/AUTOINSTALL="yes"/' "$ROOT/etc/dkms/framework.conf" 2>/dev/null || true
 
-  # Hak5 USB Rubber Ducky encoder (Java). af-ducky also has a built-in encoder, so this is a bonus.
-  log "Fetching the Hak5 duckencoder.jar"
-  in_chroot bash -c 'mkdir -p /usr/share/attackframe; curl -fsSL -m 60 -o /usr/share/attackframe/duckencoder.jar \
-    https://raw.githubusercontent.com/hak5darren/USB-Rubber-Ducky/master/Encoder/duckencoder.jar' 2>&1 | tail -1 \
-    || warn "duckencoder.jar download failed — af-ducky falls back to its built-in encoder"
+  # Note: the legacy Hak5 duckencoder.jar is no longer hosted (the hak5darren repo was
+  # retired), so we don't fetch it. af-ducky ships a built-in DuckyScript 1.0 encoder and
+  # also uses ducktoolkit; a user may still drop a jar at /usr/share/attackframe/duckencoder.jar
+  # (or point AF_DUCKENCODER_JAR at one) to get the extra keyboard layouts.
 fi
 
 # ======================================================================= overlay
