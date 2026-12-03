@@ -71,6 +71,11 @@ resolve_sigint() {
   while read -r pkg bin _; do
     pkg=${pkg%%#*}; [[ -z $pkg ]] && continue
     [[ $bin == \#* ]] && bin=
+    # Archive packages that clash with DragonOS's source/PPA SDR stack. uhd-host is archive-
+    # only at 4.6.0.0 and pulls libuhd4.6.0, which conflicts with the PPA's libuhd4.9.0 that
+    # the base (and gqrx/sdrangel/soapysdr0.8-module-uhd) already use — so it can't unpack.
+    # The UHD runtime is present either way; skip the incompatible archive host package.
+    if [[ $BASE == dragonos && $pkg == uhd-host ]]; then have+=("$pkg"); continue; fi
     # SoapySDR plugin metapackages (soapysdr-module-*) pin the EXACT archive version of
     # the underlying soapysdr0.8-module-* plugins. On the DragonOS base those plugins come
     # from its PPA at newer dated versions, so the metapackages can't be satisfied and the
