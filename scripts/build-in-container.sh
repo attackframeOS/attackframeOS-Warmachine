@@ -403,7 +403,8 @@ cp -rT "$AF/profile/airootfs" "$ROOT"
 # leftovers from the Arch/archiso build, not used on Ubuntu
 rm -rf "$ROOT/etc/pacman.d" "$ROOT/etc/systemd/system/attackframe-resolv.service" \
        "$ROOT/usr/local/bin/attackframe-gem-retry" "$ROOT/usr/local/bin/attackframe-postinstall"
-chmod 755 "$ROOT"/usr/local/bin/*
+# chmod real files/dirs only; DragonOS ships dangling symlinks here (LTESniffer, SigDigger, SparkSDR) whose targets are not in the chroot
+find "$ROOT/usr/local/bin" -mindepth 1 -maxdepth 1 ! -type l -exec chmod 755 {} +
 # Ubuntu zsh profile (kept as a non-dot file in the repo; it replaces skel/.zshrc)
 if [[ -f $ROOT/usr/share/attackframe/zshrc ]]; then
   mv -f "$ROOT/usr/share/attackframe/zshrc" "$ROOT/usr/share/attackframe/skel/.zshrc"
