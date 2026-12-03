@@ -267,7 +267,7 @@ if [[ $BASE == dragonos ]]; then
 else
   in_chroot apt-get -y -qq full-upgrade
 fi
-in_chroot apt-get -y -qq install --no-install-recommends ca-certificates locales apt-utils
+in_chroot apt-get -y -qq install --no-install-recommends --allow-change-held-packages ca-certificates locales apt-utils
 in_chroot locale-gen en_US.UTF-8 >/dev/null
 in_chroot update-locale LANG=en_US.UTF-8
 
@@ -288,8 +288,10 @@ pkgs=$(mktemp)
 resolve_apt "$pkgs.in" > "$pkgs"
 (( $(wc -l < "$pkgs") >= 50 )) || die "only $(wc -l < "$pkgs") packages resolved — apt in the chroot is broken (check the mirror / sources)"
 log "$(wc -l < "$pkgs") packages selected — installing"
+# DragonOS holds `casper` (and may hold others); our live ISO needs the archive casper,
+# so allow held packages to change here — without this apt aborts under -y.
 # shellcheck disable=SC2046
-in_chroot apt-get -y install --no-install-recommends $(cat "$pkgs")
+in_chroot apt-get -y install --no-install-recommends --allow-change-held-packages $(cat "$pkgs")
 mkdir -p "$ROOT/usr/share/attackframe"
 cp "$pkgs" "$ROOT/usr/share/attackframe/packages.txt"
 
@@ -318,9 +320,9 @@ if ((SIGINT)); then
   [[ -n $KERNEL_PKG ]] && echo "${KERNEL_PKG/linux-generic/linux-headers-generic}" >> "$sig"
   sort -u "$sig" -o "$sig"
   # shellcheck disable=SC2046
-  if ! in_chroot apt-get -y install $(cat "$sig"); then
+  if ! in_chroot apt-get -y install --allow-change-held-packages $(cat "$sig"); then
     warn "batch install failed — installing the SIGINT packages one by one"
-    while read -r p; do in_chroot apt-get -y -qq install "$p" >/dev/null 2>&1 || warn "could not install $p"; done < "$sig"
+    while read -r p; do in_chroot apt-get -y -qq install --allow-change-held-packages "$p" >/dev/null 2>&1 || warn "could not install $p"; done < "$sig"
   fi
   cat "$sig" >> "$ROOT/usr/share/attackframe/packages.txt"
 
