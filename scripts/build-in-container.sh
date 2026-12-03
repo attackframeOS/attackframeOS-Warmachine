@@ -332,12 +332,25 @@ if ((SIGINT)); then
                  'wireshark-common wireshark-common/install-setuid boolean true' | in_chroot debconf-set-selections
   sig=$WORK/sigint.pkgs
   resolve_sigint "$AF/packages/sigint.txt" > "$sig"
-  log "$(wc -l < "$sig") SIGINT packages selected — installing"
-  # kernel headers so the RTL8812AU (ALFA AWUS036ACH) DKMS driver can build in the chroot
-  hdr=$(in_chroot sh -c 'dpkg-query -W -f="\${Package}\n" 2>/dev/null | grep -m1 "^linux-image-[0-9]" | sed "s/linux-image/linux-headers/"' || true)
-  [[ -n $hdr ]] && echo "$hdr" >> "$sig"
+
+  # The ISO boots the newest kernel in the base; build DKMS modules for THAT one only.
+  kver=$(find "$ROOT/lib/modules" -maxdepth 1 -mindepth 1 -type d -printf '%f\n' 2>/dev/null | sort -V | tail -1)
+  # Turn OFF dkms autoinstall during the build. Otherwise `apt install linux-headers-*`
+  # triggers a build of EVERY registered DKMS module across EVERY kernel — including
+  # DragonOS's own limepcie, which fails to compile and aborts the headers package's
+  # configure (and with it the whole apt run). We build the drivers we want explicitly,
+  # for $kver, below; autoinstall is restored to the default afterwards.
+  install -d "$ROOT/etc/dkms"
+  if grep -q '^AUTOINSTALL=' "$ROOT/etc/dkms/framework.conf" 2>/dev/null; then
+    sed -i 's/^AUTOINSTALL=.*/AUTOINSTALL="no"/' "$ROOT/etc/dkms/framework.conf"
+  else
+    echo 'AUTOINSTALL="no"' >> "$ROOT/etc/dkms/framework.conf"
+  fi
+  # headers for the ISO kernel so our Wi-Fi drivers can build against it
+  [[ -n $kver ]] && echo "linux-headers-$kver" >> "$sig"
   [[ -n $KERNEL_PKG ]] && echo "${KERNEL_PKG/linux-generic/linux-headers-generic}" >> "$sig"
   sort -u "$sig" -o "$sig"
+  log "$(wc -l < "$sig") SIGINT packages selected — installing"
   # shellcheck disable=SC2046
   if ! in_chroot apt-get -y install --allow-change-held-packages $(cat "$sig"); then
     warn "batch install failed — installing the SIGINT packages one by one"
@@ -345,23 +358,22 @@ if ((SIGINT)); then
   fi
   cat "$sig" >> "$ROOT/usr/share/attackframe/packages.txt"
 
-  # Build the out-of-kernel RTL8812AU driver now so the ISO ships it for the live kernel.
-  kver=$(find "$ROOT/lib/modules" -maxdepth 1 -mindepth 1 -type d -printf '%f\n' 2>/dev/null | sort -V | tail -1)
-  if [[ -n $kver ]] && in_chroot sh -c 'command -v dkms' >/dev/null 2>&1; then
-    log "Building the RTL8812AU DKMS driver for $kver (ALFA AWUS036ACH)"
-    in_chroot dkms autoinstall -k "$kver" 2>&1 | tail -3 || warn "rtl8812au DKMS build failed — it will rebuild on first kernel update"
-  fi
-
   # RfCat host tools for the YARD Stick One (not packaged for Ubuntu; install from PyPI).
   log "Installing RfCat (YARD Stick One) from PyPI"
   in_chroot sh -c 'command -v rfcat >/dev/null 2>&1 || pip3 install --break-system-packages rfcat' 2>&1 | tail -2 \
     || warn "rfcat install failed — install later with: pip3 install --break-system-packages rfcat"
 
-  # Realtek DKMS drivers not packaged for Ubuntu (morrownr): RTL8814AU (AWUS1900),
-  # RTL8821CU (AWUS036EACS), RTL8812BU (AWUS036ACU). Built for the live kernel here.
+  # Realtek USB Wi-Fi drivers from morrownr's maintained sources (Ubuntu's rtl8812au-dkms is
+  # the dead 2014 driver and won't build on current kernels). Covers the ALFA line-up:
+  #   8812au-20210820  RTL8812AU         (AWUS036AC/ACH/EAC, Tube-UAC)
+  #   8821au-20210708  RTL8811AU/8821AU  (AWUS036ACS)
+  #   8821cu-20210916  RTL8811CU/8821CU  (AWUS036EACS)
+  #   88x2bu-20210702  RTL8812BU         (AWUS036ACU)
+  #   8814au           RTL8814AU         (AWUS1900)
+  # Built for the ISO kernel ($kver) only; the module name/version come from each dkms.conf.
   if [[ -n $kver ]] && in_chroot sh -c 'command -v dkms && command -v git' >/dev/null 2>&1; then
-    for rp in 8814au 8821cu 88x2bu; do
-      log "Building Realtek $rp DKMS driver (morrownr) for $kver"
+    for rp in 8812au-20210820 8821au-20210708 8821cu-20210916 88x2bu-20210702 8814au; do
+      log "Building Realtek $rp driver (morrownr) for $kver"
       in_chroot bash -c '
         repo=$1; kver=$2; src=$(mktemp -d)
         git clone --depth 1 "https://github.com/morrownr/$repo" "$src" >/dev/null 2>&1 || { echo "  clone failed (skipped)"; exit 0; }
@@ -375,6 +387,8 @@ if ((SIGINT)); then
       ' _ "$rp" "$kver" 2>&1 | tail -2 || warn "morrownr $rp skipped"
     done
   fi
+  # restore dkms autoinstall so kernel updates on the installed system rebuild our drivers
+  sed -i 's/^AUTOINSTALL=.*/AUTOINSTALL="yes"/' "$ROOT/etc/dkms/framework.conf" 2>/dev/null || true
 
   # Hak5 USB Rubber Ducky encoder (Java). af-ducky also has a built-in encoder, so this is a bonus.
   log "Fetching the Hak5 duckencoder.jar"

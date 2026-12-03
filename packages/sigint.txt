@@ -82,7 +82,9 @@ tshark                  tshark
 # (AWUS1900), RTL8821CU (AWUS036EACS) and RTL8812BU (AWUS036ACU) DKMS drivers aren't
 # packaged for Ubuntu — `af-wifi install-drivers` builds them from morrownr's repos.
 dkms
-rtl8812au-dkms
+# NB: rtl8812au-dkms (Ubuntu) is the dead 2014 4.3.8 driver and fails to build on current
+# kernels (6.17). The RTL8812AU/8821AU/8811AU/8821CU/8812BU/8814AU drivers are built from
+# morrownr's maintained sources instead — see build-in-container.sh and `af-wifi install-drivers`.
 linux-firmware
 firmware-ath9k-htc
 # Tube-U4G / U4Gv2 LTE sticks switch from mass-storage to a modem on plug-in

@@ -22,9 +22,15 @@ ok()   { printf '  %s✔%s %s\n' "$G" "$R" "$*"; }
 warn() { printf '  %s!%s %s\n' "$Y" "$R" "$*"; }
 have() { command -v "$1" >/dev/null 2>&1; }
 
-# Realtek out-of-kernel DKMS drivers built from morrownr's repos (not packaged for Ubuntu).
-#   "repo|module|package-match"
-MORROWNR=( "8814au|8814au|rtl8814au" "8821cu|8821cu|rtl8821cu" "88x2bu|88x2bu|rtl88x2bu" )
+# Realtek USB Wi-Fi drivers built from morrownr's maintained sources (Ubuntu's rtl8812au-dkms
+# is the dead 2014 driver and won't build on current kernels).  "repo|module|chipsets"
+MORROWNR=(
+  "8812au-20210820|8812au|RTL8812AU (AWUS036AC/ACH/EAC)"
+  "8821au-20210708|8821au|RTL8811AU/8821AU (AWUS036ACS)"
+  "8821cu-20210916|8821cu|RTL8811CU/8821CU (AWUS036EACS)"
+  "88x2bu-20210702|88x2bu|RTL8812BU (AWUS036ACU)"
+  "8814au|8814au|RTL8814AU (AWUS1900)"
+)
 
 # USB id -> "chipset|driver|ALFA model(s)". Covers the full ALFA USB WiFi line-up
 # (alfa.com.tw) plus common clones. In-kernel drivers need no build; "(DKMS)" ones do.
@@ -142,16 +148,13 @@ driver() {
   for m in ath9k_htc mt76x0u mt76x2u mt7921u rt2800usb rtl8187 rtl8xxxu rtl8192cu brcmfmac; do
     have_mod "$m" && printf '  %s✔%s %s\n' "$G" "$R" "$m" || printf '  %s·%s %s (not built in this kernel)\n' "$D" "$R" "$m"
   done
-  echo; say "out-of-kernel Realtek DKMS drivers"
-  # rtl8812au covers RTL8811AU/8812AU/8821AU (apt: rtl8812au-dkms)
-  if have_mod 8812au || have_mod 88XXau; then ok "rtl8812au (8811au/8812au/8821au) — AWUS036AC/ACH/ACS/EAC"
-  else warn "rtl8812au not built — apt install rtl8812au-dkms"; fi
+  echo; say "out-of-kernel Realtek drivers (morrownr source; af-wifi install-drivers)"
   local entry mod pkg
   for entry in "${MORROWNR[@]}"; do
     mod=$(cut -d'|' -f2 <<<"$entry"); pkg=$(cut -d'|' -f3 <<<"$entry")
-    if have_mod "$mod"; then ok "$pkg ($mod) built"
-    elif have dkms && $SUDO dkms status 2>/dev/null | grep -qi "$mod"; then ok "$pkg registered in DKMS"
-    else warn "$pkg ($mod) not built — af-wifi install-drivers"; fi
+    if have_mod "$mod"; then ok "$mod built — $pkg"
+    elif have dkms && $SUDO dkms status 2>/dev/null | grep -qi "$mod"; then ok "$mod registered in DKMS — $pkg"
+    else warn "$mod not built — $pkg (run: af-wifi install-drivers)"; fi
   done
 }
 
