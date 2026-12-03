@@ -76,6 +76,14 @@ G = {
     "spectrum": "M2.5,19 L5,18 L7,18.5 L9,10 L10.5,15 L12,4.5 L13.5,15 L15,11 L17,18 L19,17.5 L21.5,19 M2.5,21.5 H21.5",
     "airodump": "M5,8.5 A10,10 0 0 1 19,8.5 M8,11.5 A6,6 0 0 1 16,11.5 M11,14.5 A2,2 0 0 1 13,14.5 M3.5,18.5 H20.5 M3.5,21.5 H14",
     "export": "M12,3 V14 M7.5,9.5 L12,14 L16.5,9.5 M3.5,13 V20.5 H20.5 V13",
+    "board2": "M5,5 H19 V19 H5 Z M8,5 V2.5 M12,5 V2.5 M16,5 V2.5 M8,19 V21.5 M12,19 V21.5 M16,19 V21.5 M9,9 H15 V15 H9 Z M5,8 H2.5 M5,12 H2.5 M5,16 H2.5 M19,10 H21.5 M19,14 H21.5",
+    "sigpro": "M3,13 L5.5,12 L7.5,12.5 L9.5,4 L11.5,12.5 L13,11 L14,12 H16 M3,20 H21 M15.5,16 A4,4 0 0 1 20,16 M14,19 A6.5,6.5 0 0 1 21.5,19 M9.5,4 V20",
+    "wifiusb": "M8,2.5 H16 V7 H8 Z M6,7 H18 V15 H6 Z M12,10 A9,9 0 0 1 19.5,10 M12,10 A6,6 0 0 1 16.5,10 M12,10 A3,3 0 0 1 14,10 M12,15 V21.5 M9,21.5 H15",
+    "pineapple": "M12,8 C8,8 5.5,11 5.5,15 A6.5,6.5 0 0 0 18.5,15 C18.5,11 16,8 12,8 Z M9,8 L7,3.5 M12,8 L12,2.5 M15,8 L17,3.5 M9.5,13 A1.3,1.3 0 1 1 9.49,13 M14.5,13 A1.3,1.3 0 1 1 14.49,13 M9.5,17.5 H14.5",
+    "wand": "M4.5,19.5 L15,9 M13,5.5 L18.5,11 L20.5,9 A1.4,1.4 0 0 0 20.5,6.6 L18.9,5 Z M9,3 L9.6,5 L11.6,5.6 L9.6,6.2 L9,8.2 L8.4,6.2 L6.4,5.6 L8.4,5 Z M18,14 L18.5,15.5 L20,16 L18.5,16.5 L18,18 L17.5,16.5 L16,16 L17.5,15.5 Z",
+    "flipper": "M3.5,15 C3.5,10 8,7 13,8 C16.5,8.7 19.5,10 21,13 C19.5,13 18,13 17,14 C17,17 14,19 10.5,18.5 C6.5,18 3.5,16.5 3.5,15 Z M7.5,12.5 H7.51 M13,8 C14,5.5 16.5,5 18.5,6 C18,7.5 17,8 15.5,8.3 M5,19.5 H19",
+    "ducky": "M5,10 A3.5,3.5 0 1 1 12,10 L12,11 H15.5 L17.5,9 V11.5 H16 C19,11.5 20.5,13.5 20.5,15.5 C20.5,17.5 18,18.5 15,18.5 L9,18.5 C6.5,18.5 5,17 5,14.5 Z M7,8 H7.01 M3.5,21 H20.5",
+    "chip2": "M7,7 H17 V17 H7 Z M9.5,9.5 H14.5 V14.5 H9.5 Z M9,3.5 V7 M12,3.5 V7 M15,3.5 V7 M9,17 V20.5 M12,17 V20.5 M15,17 V20.5 M3.5,9 H7 M3.5,12 H7 M3.5,15 H7 M17,9 H20.5 M17,12 H20.5 M17,15 H20.5",
 }
 
 # category -> (folder label, hex code, accent, second accent)
@@ -84,6 +92,7 @@ CATEGORIES = {
     "wardrive": ("12 // WARDRIVE", "WD", TEAL, YEL),
     "sigint": ("13 // SIGINT", "SI", MAG, CYAN),
     "hamsat": ("14 // HAM+SAT", "HS", YEL, MAG),
+    "device": ("15 // DEVICES", "DV", VIOLET, YEL),
 }
 
 # icon id -> (category, glyph, label, upstream icon names that should get the same art)
@@ -103,8 +112,12 @@ TOOLS = {
     "soapy": ("sdr", "bubbles", "SOAPY", []),
     "sdr-doctor": ("sdr", "doctor", "DOCTOR", []),
     "spectrum": ("sdr", "spectrum", "SWEEP", []),
+    "bladerf": ("sdr", "board2", "BLADERF", []),
+    "signalsdr": ("sdr", "sigpro", "SIG PRO", []),
     # ---- 12 // WARDRIVE
     "wardrive": ("wardrive", "car", "DRIVE", []),
+    "wifi": ("wardrive", "wifiusb", "ADAPTER", []),
+    "pineapple": ("wardrive", "pineapple", "PINEAPL", []),
     "kismet": ("wardrive", "radar", "KISMET", ["kismet"]),
     "gps": ("wardrive", "pin", "GPS", ["gpsd", "xgps"]),
     "wigle": ("wardrive", "export", "WIGLE", []),
@@ -128,6 +141,7 @@ TOOLS = {
     "kalibrate": ("sigint", "gauge", "KAL", []),
     "ais": ("sigint", "ship", "AIS", []),
     "dab": ("sigint", "dab", "DAB+", ["welle-io", "io.welle.welle-gui"]),
+    "rfcat": ("sigint", "wand", "RFCAT", ["rfcat"]),
     # ---- 14 // HAM+SAT
     "satdump": ("hamsat", "satellite", "SATDUMP", ["satdump"]),
     "gpredict": ("hamsat", "orbit", "PREDICT", ["gpredict"]),
@@ -141,6 +155,9 @@ TOOLS = {
     "chirp": ("hamsat", "memory", "CHIRP", ["chirp", "chirpw"]),
     "xastir": ("hamsat", "mappin", "XASTIR", ["xastir"]),
     "freedv": ("hamsat", "mic", "FREEDV", ["freedv"]),
+    # ---- 15 // DEVICES
+    "flipper": ("device", "flipper", "FLIPPER", ["qFlipper", "qflipper"]),
+    "ducky": ("device", "ducky", "DUCKY", []),
 }
 
 

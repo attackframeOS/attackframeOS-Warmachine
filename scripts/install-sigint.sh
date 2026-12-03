@@ -10,7 +10,9 @@
 # What it installs:
 #   apt   DragonOS Noble PPA + Kismet repo, packages/sigint.txt (skipping anything DragonOS
 #         already built from source)
-#   bin   af-wardrive, af-sdr, af-gps, attackframe-sigint-launchers  (/usr/local/bin)
+#   bin   af-wardrive, af-sdr, af-gps, af-wifi, af-pineapple, af-flipper, af-ducky, +launchers
+#   hw    udev rules (HackRF One/Pro, bladeRF, Ubertooth, YARD Stick One, USRP/B210, Pluto,
+#         Flipper Zero), RfCat, the full ALFA Realtek DKMS drivers, the Ducky encoder
 #   conf  Kismet site config (gpsd + WiGLE CSV logging), gpsd hotplug, RTL-SDR DVB blacklist
 #   art   AttackFrame-Neon / -Ghost icon themes incl. the SDR icons, the Warmachine wallpapers
 #   menu  launchers in folders 11 // SDR … 14 // HAM+SAT (GNOME) / Internet menu (LXQt)
@@ -75,13 +77,41 @@ fi
 
 # ------------------------------------------------------------------ tools + config
 if ((TOOLS)); then
-  log "installing af-wardrive, af-sdr, af-gps"
-  for f in af-wardrive af-sdr af-gps af-tool-intro; do
+  log "installing af-wardrive, af-sdr, af-gps, af-wifi, af-pineapple, af-flipper, af-ducky"
+  for f in af-wardrive af-sdr af-gps af-wifi af-pineapple af-flipper af-ducky af-tool-intro; do
     [[ $f == af-tool-intro && -e /usr/local/bin/$f ]] && continue
     install -Dm755 "$OV/usr/local/bin/$f" "/usr/local/bin/$f"
   done
   install -Dm644 "$OV/etc/kismet/kismet_site.conf" /etc/kismet/kismet_site.conf
   install -Dm644 "$OV/etc/modprobe.d/attackframe-rtlsdr.conf" /etc/modprobe.d/attackframe-rtlsdr.conf
+  install -Dm644 "$OV/etc/modprobe.d/attackframe-wifi.conf" /etc/modprobe.d/attackframe-wifi.conf
+  # udev rules: SDR/RF hardware + Flipper Zero
+  install -Dm644 "$OV/etc/udev/rules.d/90-attackframe-hardware.rules" /etc/udev/rules.d/90-attackframe-hardware.rules
+  install -Dm644 "$OV/etc/udev/rules.d/42-flipperzero.rules" /etc/udev/rules.d/42-flipperzero.rules
+  udevadm control --reload-rules 2>/dev/null || true
+  udevadm trigger --subsystem-match=usb 2>/dev/null || true
+  # RfCat for the YARD Stick One (not packaged for Ubuntu)
+  if ((PKGS)) && ! command -v rfcat >/dev/null; then
+    log "installing RfCat (YARD Stick One) from PyPI"
+    pip3 install --break-system-packages rfcat >/dev/null 2>&1 || warn "rfcat install failed (pip3 install --break-system-packages rfcat)"
+  fi
+  # Hak5 duckencoder.jar (optional — af-ducky also has a built-in encoder)
+  if ((PKGS)) && [[ ! -f /usr/share/attackframe/duckencoder.jar ]]; then
+    mkdir -p /usr/share/attackframe
+    curl -fsSL -m 60 -o /usr/share/attackframe/duckencoder.jar \
+      https://raw.githubusercontent.com/hak5darren/USB-Rubber-Ducky/master/Encoder/duckencoder.jar 2>/dev/null \
+      || warn "duckencoder.jar download failed (af-ducky falls back to its built-in encoder)"
+  fi
+  # ALFA Realtek DKMS drivers: rtl8812au (apt) for the running kernel, plus the morrownr
+  # out-of-kernel drivers (RTL8814AU/8821CU/8812BU) that Ubuntu doesn't package.
+  if command -v dkms >/dev/null && ! { modinfo 88XXau >/dev/null 2>&1 || modinfo 8812au >/dev/null 2>&1; } \
+     && dkms status 2>/dev/null | grep -qi '8812au\|88xxau'; then
+    log "building the RTL8812AU driver (ALFA AWUS036AC/ACH/ACS/EAC)"; dkms autoinstall 2>&1 | tail -2 || warn "DKMS build failed — check linux-headers-$(uname -r)"
+  fi
+  if ((PKGS)); then
+    log "building the morrownr Realtek drivers (AWUS1900 / AWUS036EACS / AWUS036ACU)"
+    /usr/local/bin/af-wifi install-drivers 2>&1 | sed 's/^/  /' || true
+  fi
   if [[ -f /etc/default/gpsd ]] && ! grep -q 'USBAUTO="true"' /etc/default/gpsd; then
     cp -n /etc/default/gpsd /etc/default/gpsd.pre-warmachine
     install -m644 "$OV/etc/default/gpsd" /etc/default/gpsd

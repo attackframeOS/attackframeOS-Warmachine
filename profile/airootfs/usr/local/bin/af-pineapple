@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+# af-pineapple — host-side setup for the Hak5 WiFi Pineapple (all versions).
+#
+# The Pineapple (Mark IV/V/VII, Nano, Tetra, Enterprise) connects as a USB-Ethernet gadget
+# and serves its web UI at its own gateway (172.16.42.1 by default; Mark VII also 172.16.42.1).
+# This handles the host side: find the interface, bring it up, and optionally share your
+# internet uplink to the Pineapple so its clients get online.
+#
+#   af-pineapple                connect: find the Pineapple NIC, configure it, open the UI
+#   af-pineapple status         show the Pineapple interface and reachability
+#   af-pineapple share [--on|--off]   NAT your uplink to the Pineapple (internet sharing)
+#   af-pineapple ssh            ssh root@<gateway>
+#   af-pineapple ip <gw>        use a non-default gateway (e.g. 172.16.42.1)
+#
+# Use only on your own Pineapple and networks you are authorised to test.
+set -uo pipefail
+C=$'\e[38;2;0;240;255m'; M=$'\e[38;2;255;43;214m'; Y=$'\e[38;2;245;255;59m'; G=$'\e[38;2;0;255;179m'
+D=$'\e[38;2;90;110;140m'; R=$'\e[0m'
+SUDO=; ((EUID)) && SUDO=sudo
+GW=${AF_PINEAPPLE_GW:-172.16.42.1}
+HOSTIP=${AF_PINEAPPLE_HOSTIP:-172.16.42.42/24}
+say()  { printf '%s>>%s %s\n' "$C" "$R" "$*" >&2; }
+ok()   { printf '  %s✔%s %s\n' "$G" "$R" "$*"; }
+warn() { printf '  %s!%s %s\n' "$Y" "$R" "$*"; }
+have() { command -v "$1" >/dev/null 2>&1; }
+
+# Find the USB-Ethernet interface that is (or should be) the Pineapple.
+find_iface() {
+  local dev drv net
+  # 1) an interface that already has a route to the Pineapple gateway
+  dev=$(ip -o route get "$GW" 2>/dev/null | awk '{for(i=1;i<NF;i++) if($i=="dev"){print $(i+1); exit}}')
+  [[ -n $dev ]] && { echo "$dev"; return 0; }
+  # 2) a USB NIC using the gadget drivers (cdc_ether / rndis / cdc_ncm / r8152 over USB)
+  for net in /sys/class/net/*; do
+    dev=${net##*/}
+    [[ -d $net/wireless || $dev == lo ]] && continue
+    readlink -f "$net/device" 2>/dev/null | grep -q '/usb' || continue
+    drv=$(basename "$(readlink -f "$net/device/driver" 2>/dev/null)" 2>/dev/null)
+    case $drv in cdc_ether|rndis_host|cdc_ncm|cdc_subset|r8152|ax88179_178a) echo "$dev"; return 0 ;; esac
+  done
+  return 1
+}
+
+uplink_iface() {
+  local up
+  up=$(ip -o route show default 2>/dev/null | awk '{for(i=1;i<NF;i++) if($i=="dev"){print $(i+1); exit}}')
+  [[ $up != "$1" ]] && echo "$up"
+}
+
+configure() {
+  local dev=$1
+  # keep NetworkManager off it, then give ourselves an address on the Pineapple subnet
+  have nmcli && $SUDO nmcli device set "$dev" managed no >/dev/null 2>&1 || true
+  $SUDO ip link set "$dev" up
+  $SUDO ip addr replace "$HOSTIP" dev "$dev"
+  ok "$dev up, host $HOSTIP on the Pineapple subnet"
+}
+
+connect() {
+  local dev; dev=$(find_iface) || { warn "no Pineapple USB-Ethernet interface found — plug it in and wait ~20 s, then retry"; return 1; }
+  say "Pineapple interface: $dev"
+  configure "$dev"
+  if ping -c1 -W2 "$GW" >/dev/null 2>&1; then
+    ok "reachable at $GW"
+    printf '  %sweb UI%s  http://%s   %sssh%s  root@%s\n' "$C" "$R" "$GW" "$C" "$R" "$GW"
+    have xdg-open && xdg-open "http://$GW" >/dev/null 2>&1 &
+  else
+    warn "no reply from $GW yet (the Pineapple can take ~30 s to boot; check the gateway with: af-pineapple ip <gw>)"
+  fi
+}
+
+status() {
+  local dev; dev=$(find_iface) || { printf '%s◢ no Pineapple interface%s\n' "$D" "$R"; return 0; }
+  printf '%s◢ Pineapple%s  iface %s  gw %s\n' "$M" "$R" "$dev" "$GW"
+  ip -4 addr show "$dev" | sed -n 's/^\s*inet /  ip /p'
+  ping -c1 -W2 "$GW" >/dev/null 2>&1 && ok "web UI http://$GW reachable" || warn "$GW not answering"
+  $SUDO iptables -t nat -C POSTROUTING -s "${GW%.*}.0/24" -j MASQUERADE 2>/dev/null \
+    && ok "internet sharing is ON" || printf '  %sinternet sharing off (af-pineapple share --on)%s\n' "$D" "$R"
+}
+
+share() {
+  local mode=${1:---on} dev up net="${GW%.*}.0/24"
+  dev=$(find_iface) || { warn "no Pineapple interface"; return 1; }
+  up=$(uplink_iface "$dev")
+  if [[ $mode == --off ]]; then
+    $SUDO iptables -t nat -D POSTROUTING -s "$net" -j MASQUERADE 2>/dev/null
+    $SUDO iptables -D FORWARD -i "$dev" -j ACCEPT 2>/dev/null
+    $SUDO iptables -D FORWARD -o "$dev" -m state --state RELATED,ESTABLISHED -j ACCEPT 2>/dev/null
+    ok "internet sharing off"; return
+  fi
+  [[ -n $up ]] || { warn "no uplink interface with a default route — connect to the internet first"; return 1; }
+  say "sharing $up → $dev (Pineapple subnet $net)"
+  $SUDO sysctl -q -w net.ipv4.ip_forward=1
+  $SUDO iptables -t nat -C POSTROUTING -s "$net" -o "$up" -j MASQUERADE 2>/dev/null \
+    || $SUDO iptables -t nat -A POSTROUTING -s "$net" -o "$up" -j MASQUERADE
+  $SUDO iptables -C FORWARD -i "$dev" -o "$up" -j ACCEPT 2>/dev/null \
+    || $SUDO iptables -A FORWARD -i "$dev" -o "$up" -j ACCEPT
+  $SUDO iptables -C FORWARD -i "$up" -o "$dev" -m state --state RELATED,ESTABLISHED -j ACCEPT 2>/dev/null \
+    || $SUDO iptables -A FORWARD -i "$up" -o "$dev" -m state --state RELATED,ESTABLISHED -j ACCEPT
+  ok "internet sharing on — set the Pineapple's gateway/DNS to ${HOSTIP%/*} if it doesn't autodetect"
+}
+
+case ${1:-connect} in
+  connect|"") connect ;;
+  status) status ;;
+  share)  shift; share "${1:---on}" ;;
+  ssh)    exec ssh "root@$GW" ;;
+  ip)     GW=${2:?gateway}; HOSTIP="${GW%.*}.42/24"; connect ;;
+  -h|--help|help) awk 'NR==1{next} /^#/{sub(/^# ?/,"");print;next} {exit}' "$0" ;;
+  *) echo "usage: af-pineapple [connect|status|share [--on|--off]|ssh|ip <gw>]" >&2; exit 2 ;;
+esac

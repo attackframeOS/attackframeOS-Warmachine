@@ -312,12 +312,54 @@ if ((SIGINT)); then
   sig=$WORK/sigint.pkgs
   resolve_sigint "$AF/packages/sigint.txt" > "$sig"
   log "$(wc -l < "$sig") SIGINT packages selected — installing"
+  # kernel headers so the RTL8812AU (ALFA AWUS036ACH) DKMS driver can build in the chroot
+  hdr=$(in_chroot sh -c 'dpkg-query -W -f="\${Package}\n" 2>/dev/null | grep -m1 "^linux-image-[0-9]" | sed "s/linux-image/linux-headers/"' || true)
+  [[ -n $hdr ]] && echo "$hdr" >> "$sig"
+  [[ -n $KERNEL_PKG ]] && echo "${KERNEL_PKG/linux-generic/linux-headers-generic}" >> "$sig"
+  sort -u "$sig" -o "$sig"
   # shellcheck disable=SC2046
   if ! in_chroot apt-get -y install $(cat "$sig"); then
     warn "batch install failed — installing the SIGINT packages one by one"
     while read -r p; do in_chroot apt-get -y -qq install "$p" >/dev/null 2>&1 || warn "could not install $p"; done < "$sig"
   fi
   cat "$sig" >> "$ROOT/usr/share/attackframe/packages.txt"
+
+  # Build the out-of-kernel RTL8812AU driver now so the ISO ships it for the live kernel.
+  kver=$(find "$ROOT/lib/modules" -maxdepth 1 -mindepth 1 -type d -printf '%f\n' 2>/dev/null | sort -V | tail -1)
+  if [[ -n $kver ]] && in_chroot sh -c 'command -v dkms' >/dev/null 2>&1; then
+    log "Building the RTL8812AU DKMS driver for $kver (ALFA AWUS036ACH)"
+    in_chroot dkms autoinstall -k "$kver" 2>&1 | tail -3 || warn "rtl8812au DKMS build failed — it will rebuild on first kernel update"
+  fi
+
+  # RfCat host tools for the YARD Stick One (not packaged for Ubuntu; install from PyPI).
+  log "Installing RfCat (YARD Stick One) from PyPI"
+  in_chroot sh -c 'command -v rfcat >/dev/null 2>&1 || pip3 install --break-system-packages rfcat' 2>&1 | tail -2 \
+    || warn "rfcat install failed — install later with: pip3 install --break-system-packages rfcat"
+
+  # Realtek DKMS drivers not packaged for Ubuntu (morrownr): RTL8814AU (AWUS1900),
+  # RTL8821CU (AWUS036EACS), RTL8812BU (AWUS036ACU). Built for the live kernel here.
+  if [[ -n $kver ]] && in_chroot sh -c 'command -v dkms && command -v git' >/dev/null 2>&1; then
+    for rp in 8814au 8821cu 88x2bu; do
+      log "Building Realtek $rp DKMS driver (morrownr) for $kver"
+      in_chroot bash -c '
+        repo=$1; kver=$2; src=$(mktemp -d)
+        git clone --depth 1 "https://github.com/morrownr/$repo" "$src" >/dev/null 2>&1 || { echo "  clone failed (skipped)"; exit 0; }
+        name=$(sed -n "s/^[[:space:]]*PACKAGE_NAME=\"\?\([^\"]*\)\"\?.*/\1/p" "$src/dkms.conf" | head -1)
+        ver=$(sed -n "s/^[[:space:]]*PACKAGE_VERSION=\"\?\([^\"]*\)\"\?.*/\1/p" "$src/dkms.conf" | head -1)
+        [ -n "$name" ] && [ -n "$ver" ] || { echo "  no dkms.conf (skipped)"; exit 0; }
+        rm -rf "/usr/src/$name-$ver"; cp -r "$src" "/usr/src/$name-$ver"; rm -rf "$src"
+        dkms add -m "$name" -v "$ver" >/dev/null 2>&1 || true
+        if dkms build -m "$name" -v "$ver" -k "$kver" >/dev/null 2>&1 && dkms install --force -m "$name" -v "$ver" -k "$kver" >/dev/null 2>&1; then
+          echo "  built $name $ver"; else echo "  $name build failed (skipped)"; fi
+      ' _ "$rp" "$kver" 2>&1 | tail -2 || warn "morrownr $rp skipped"
+    done
+  fi
+
+  # Hak5 USB Rubber Ducky encoder (Java). af-ducky also has a built-in encoder, so this is a bonus.
+  log "Fetching the Hak5 duckencoder.jar"
+  in_chroot bash -c 'mkdir -p /usr/share/attackframe; curl -fsSL -m 60 -o /usr/share/attackframe/duckencoder.jar \
+    https://raw.githubusercontent.com/hak5darren/USB-Rubber-Ducky/master/Encoder/duckencoder.jar' 2>&1 | tail -1 \
+    || warn "duckencoder.jar download failed — af-ducky falls back to its built-in encoder"
 fi
 
 # ======================================================================= overlay
@@ -336,7 +378,11 @@ rm -f "$ROOT/etc/sudoers.d/attackframe-podman" "$ROOT/etc/containers/storage.con
 find "$ROOT/etc/sudoers.d" -name 'attackframe-*' -exec chmod 440 {} + 2>/dev/null || true
 ((SIGINT)) || rm -f "$ROOT/usr/share/attackframe/sigint.tsv" "$ROOT/usr/local/bin/attackframe-sigint-launchers" \
   "$ROOT/usr/local/bin/af-wardrive" "$ROOT/usr/local/bin/af-sdr" "$ROOT/usr/local/bin/af-gps" \
-  "$ROOT/etc/kismet/kismet_site.conf" "$ROOT/etc/default/gpsd"
+  "$ROOT/usr/local/bin/af-wifi" "$ROOT/usr/local/bin/af-pineapple" \
+  "$ROOT/usr/local/bin/af-flipper" "$ROOT/usr/local/bin/af-ducky" \
+  "$ROOT/etc/kismet/kismet_site.conf" "$ROOT/etc/default/gpsd" \
+  "$ROOT/etc/udev/rules.d/90-attackframe-hardware.rules" "$ROOT/etc/modprobe.d/attackframe-wifi.conf" \
+  "$ROOT/etc/modprobe.d/attackframe-rtlsdr.conf" "$ROOT/etc/udev/rules.d/42-flipperzero.rules"
 install -Dm644 "$AF/packages/kali-core.txt" "$ROOT/usr/share/attackframe/kali-core.txt"
 install -Dm644 "$AF/packages/blackarch-core.txt" "$ROOT/usr/share/attackframe/blackarch-core.txt"
 if [[ -d /usr/local/share/fonts/jetbrains-nerd ]]; then

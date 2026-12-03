@@ -1,0 +1,139 @@
+#!/usr/bin/env bash
+# af-flipper — Flipper Zero helper for AttackFrame Warmachine.
+#
+#   af-flipper                open qFlipper (the desktop app) if installed, else the CLI
+#   af-flipper cli            attach to the Flipper CLI over USB serial (exit: Ctrl-A then \ )
+#   af-flipper status         find the Flipper serial port and firmware/device info
+#   af-flipper cmd "<line>"   run one CLI command and print the reply (e.g. "device_info")
+#   af-flipper screenshot [png]   grab the screen over the CLI to a PNG (default ~/flipper/)
+#   af-flipper gui            open qFlipper explicitly
+#   af-flipper dfu            list the device in DFU/bootloader mode (for firmware flashing)
+#
+# The Flipper shows up as /dev/ttyACM* (0483:5740). You must be in the `dialout` group
+# (the live user is, and `af-sdr fix` adds you); udev rules ship in the image.
+set -uo pipefail
+C=$'\e[38;2;0;240;255m'; M=$'\e[38;2;255;43;214m'; Y=$'\e[38;2;245;255;59m'; G=$'\e[38;2;0;255;179m'; R=$'\e[0m'
+say()  { printf '%s>>%s %s\n' "$C" "$R" "$*" >&2; }
+ok()   { printf '  %s✔%s %s\n' "$G" "$R" "$*"; }
+warn() { printf '  %s!%s %s\n' "$Y" "$R" "$*" >&2; }
+have() { command -v "$1" >/dev/null 2>&1; }
+OUT=${AF_FLIPPER_DIR:-$HOME/flipper}
+
+# Find the Flipper's /dev/ttyACM* by walking USB ids (0483:5740), with a by-id fallback.
+find_port() {
+  [[ -e /dev/flipper ]] && { readlink -f /dev/flipper; return 0; }
+  local tty p vid pid
+  for tty in /dev/ttyACM*; do
+    [[ -e $tty ]] || continue
+    p=$(readlink -f "/sys/class/tty/${tty##*/}/device" 2>/dev/null)
+    while [[ $p && $p != / ]]; do
+      if [[ -r $p/idVendor && -r $p/idProduct ]]; then
+        vid=$(cat "$p/idVendor"); pid=$(cat "$p/idProduct")
+        [[ $vid == 0483 && $pid == 5740 ]] && { echo "$tty"; return 0; }
+        break
+      fi
+      p=$(dirname "$p")
+    done
+  done
+  for tty in /dev/serial/by-id/*Flipper*; do [[ -e $tty ]] && { readlink -f "$tty"; return 0; }; done
+  return 1
+}
+
+# Send CLI commands over the serial port and capture the reply, via pyserial.
+cli_exchange() {   # cli_exchange <port> <command> [timeout]
+  python3 - "$1" "$2" "${3:-3}" <<'PY'
+import sys, time
+try: import serial
+except ImportError: sys.exit("pyserial missing: apt install python3-serial");
+port, cmd, to = sys.argv[1], sys.argv[2], float(sys.argv[3])
+s = serial.Serial(port, 230400, timeout=0.3)
+time.sleep(0.2); s.reset_input_buffer()
+s.write(b"\r\n"); time.sleep(0.2); s.read(4096)          # get a fresh prompt
+s.write(cmd.encode() + b"\r\n")
+buf, end = b"", time.time() + to
+while time.time() < end:
+    chunk = s.read(4096)
+    if chunk: buf += chunk; end = time.time() + 0.6
+out = buf.decode(errors="replace")
+# drop the echoed command line and the trailing ">: " prompt
+lines = [l for l in out.splitlines() if l.strip() not in (cmd, ">:") and not l.strip().endswith(">: " + cmd)]
+print("\n".join(lines).strip())
+s.close()
+PY
+}
+
+status() {
+  local port; port=$(find_port) || { warn "no Flipper Zero found on USB (plug it in; it shows as /dev/ttyACM*)";
+    lsusb 2>/dev/null | grep -i '0483:5740\|Flipper' && echo "  (seen on USB but no serial port — check the dialout group / udev)"; return 1; }
+  printf '%s◢ Flipper Zero%s  %s\n' "$M" "$R" "$port"
+  have python3 && python3 -c 'import serial' 2>/dev/null \
+    && cli_exchange "$port" "device_info" 5 | grep -iE 'hardware_|firmware_|radio_|_version|_model|_name' | sed 's/^/  /' | head -20 \
+    || warn "python3-serial not installed — install it for CLI info (apt install python3-serial)"
+}
+
+cli() {
+  local port; port=$(find_port) || { warn "no Flipper serial port"; return 1; }
+  say "Flipper CLI on $port — exit with Ctrl-A then \\"
+  if have tio; then exec tio -b 230400 "$port"
+  elif have screen; then exec screen "$port" 230400
+  elif have picocom; then exec picocom -b 230400 "$port"
+  else warn "install one of: tio, screen, picocom"; return 1; fi
+}
+
+screenshot() {
+  local port out=${1:-$OUT/flipper-$(date +%Y%m%d-%H%M%S).png}
+  port=$(find_port) || { warn "no Flipper serial port"; return 1; }
+  mkdir -p "$(dirname "$out")"
+  have python3 && python3 -c 'import serial' 2>/dev/null || { warn "needs python3-serial"; return 1; }
+  say "capturing the Flipper screen → $out"
+  python3 - "$port" "$out" <<'PY'
+import sys, time, struct, zlib
+try: import serial
+except ImportError: sys.exit("pyserial missing")
+port, out = sys.argv[1], sys.argv[2]
+W, H = 128, 64
+s = serial.Serial(port, 230400, timeout=0.5)
+time.sleep(0.2); s.reset_input_buffer()
+s.write(b"\r\n"); time.sleep(0.2); s.read(8192)
+s.write(b"gui_screenshot\r\n")
+buf, end = b"", time.time() + 4
+while time.time() < end:
+    c = s.read(8192)
+    if c: buf += c; end = time.time() + 0.6
+s.close()
+# the screenshot payload is 1024 bytes (128x64, 1bpp, column-major pages of 8 rows)
+hexs = "".join(ch for ch in buf.decode(errors="ignore") if ch in "0123456789abcdefABCDEF")
+data = bytes.fromhex(hexs[-2048:]) if len(hexs) >= 2048 else b""
+if len(data) < 1024:
+    sys.exit("could not read screenshot bytes (update the Flipper firmware CLI, or try qFlipper)")
+px = bytearray(W * H)
+for page in range(H // 8):
+    for x in range(W):
+        col = data[page * W + x]
+        for bit in range(8):
+            if col & (1 << bit):
+                px[(page * 8 + bit) * W + x] = 1
+# write a 1-bit-ish PNG (grayscale, Flipper orange on dark would need RGB; keep it crisp B/W)
+def chunk(t, d): return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+raw = bytearray()
+for y in range(H):
+    raw.append(0)
+    raw += bytes(0 if px[y * W + x] else 255 for x in range(W))
+png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", W, H, 8, 0, 0, 0, 0)) \
+      + chunk(b"IDAT", zlib.compress(bytes(raw), 9)) + chunk(b"IEND", b"")
+open(out, "wb").write(png)
+print("saved", out)
+PY
+}
+
+case ${1:-} in
+  ""|open) if have qFlipper && [[ -n ${DISPLAY:-}${WAYLAND_DISPLAY:-} ]]; then exec qFlipper; else cli; fi ;;
+  cli)     cli ;;
+  status)  status ;;
+  cmd)     port=$(find_port) || { warn "no Flipper"; exit 1; }; cli_exchange "$port" "${2:?command}" "${3:-4}" ;;
+  screenshot|shot) shift; screenshot "$@" ;;
+  gui)     have qFlipper && exec qFlipper || { warn "qFlipper not installed"; exit 1; } ;;
+  dfu)     lsusb 2>/dev/null | grep -i '0483:df11' && echo "in DFU mode — flash with: qFlipper, or dfu-util" || warn "not in DFU mode (hold BACK+LEFT to enter it)" ;;
+  -h|--help|help) awk 'NR==1{next} /^#/{sub(/^# ?/,"");print;next} {exit}' "$0" ;;
+  *) echo "usage: af-flipper [open|cli|status|cmd \"<line>\"|screenshot [png]|gui|dfu]" >&2; exit 2 ;;
+esac

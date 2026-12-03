@@ -1,0 +1,66 @@
+# AttackFrame Warmachine — udev rules for the supported SDR / RF / Wi-Fi hardware.
+# Non-root access (plugdev group), stable /dev symlinks, and ModemManager is told to
+# keep its hands off the CDC-ACM radios. The firstboot hook adds the live user to plugdev.
+#
+# Many of these devices share OpenMoko's 1d50 vendor id (Great Scott Gadgets et al.), so
+# every rule also matches the product id — never the whole vendor.
+# Bus-resets drop a device back to defaults, so GROUP/MODE are set on "add" and "change".
+ACTION!="add|change", GOTO="af_hw_end"
+SUBSYSTEM!="usb|usb_device|tty", GOTO="af_hw_end"
+
+# ---- RTL-SDR (RTL2832U) — Realtek/Nooelec/generic; the DVB-T driver is blacklisted ----
+SUBSYSTEMS=="usb", ATTRS{idVendor}=="0bda", ATTRS{idProduct}=="2832", MODE:="0660", GROUP="plugdev", SYMLINK+="rtl_sdr", TAG+="uaccess"
+SUBSYSTEMS=="usb", ATTRS{idVendor}=="0bda", ATTRS{idProduct}=="2838", MODE:="0660", GROUP="plugdev", SYMLINK+="rtl_sdr", TAG+="uaccess"
+
+# ---- HackRF (Great Scott Gadgets) — One, Pro, Jawbreaker, rad1o, DFU ----
+# HackRF Pro uses the same host tools and USB protocol as HackRF One (backward compatible).
+# The hackrf package ships its own 53-hackrf.rules; these add plugdev + a stable symlink and
+# cover the Pro's id so access works before that package's rules are refreshed.
+SUBSYSTEMS=="usb", ATTRS{idVendor}=="1d50", ATTRS{idProduct}=="604b", MODE:="0660", GROUP="plugdev", SYMLINK+="hackrf-jawbreaker", TAG+="uaccess"
+SUBSYSTEMS=="usb", ATTRS{idVendor}=="1d50", ATTRS{idProduct}=="6089", MODE:="0660", GROUP="plugdev", SYMLINK+="hackrf-one", TAG+="uaccess"
+SUBSYSTEMS=="usb", ATTRS{idVendor}=="1d50", ATTRS{idProduct}=="6090", MODE:="0660", GROUP="plugdev", SYMLINK+="hackrf-pro", TAG+="uaccess"
+SUBSYSTEMS=="usb", ATTRS{idVendor}=="1d50", ATTRS{idProduct}=="cc15", MODE:="0660", GROUP="plugdev", SYMLINK+="hackrf-rad1o", TAG+="uaccess"
+# DFU / bootloader (NXP LPC default id) — lets `hackrf_spiflash`/DFU update work unprivileged
+SUBSYSTEMS=="usb", ATTRS{idVendor}=="1fc9", ATTRS{idProduct}=="000c", MODE:="0660", GROUP="plugdev", TAG+="uaccess"
+
+# ---- bladeRF (Nuand) — all models: x40/x115 (1.x) and 2.0 micro xA4/xA5/xA9 + FX3 boot ----
+SUBSYSTEMS=="usb", ATTRS{idVendor}=="2cf0", ATTRS{idProduct}=="5246", MODE:="0660", GROUP="plugdev", SYMLINK+="bladerf", TAG+="uaccess"
+SUBSYSTEMS=="usb", ATTRS{idVendor}=="2cf0", ATTRS{idProduct}=="5250", MODE:="0660", GROUP="plugdev", SYMLINK+="bladerf-micro", TAG+="uaccess"
+# Cypress FX3 in bootloader mode (blank bladeRF / firmware recovery)
+SUBSYSTEMS=="usb", ATTRS{idVendor}=="04b4", ATTRS{idProduct}=="00f3", MODE:="0660", GROUP="plugdev", TAG+="uaccess"
+SUBSYSTEMS=="usb", ATTRS{idVendor}=="04b4", ATTRS{idProduct}=="00f0", MODE:="0660", GROUP="plugdev", TAG+="uaccess"
+
+# ---- Ettus USRP B2xx / Signal SDR Pro in B210-compatibility mode (UHD) ----
+# SignalSDR Pro can present as a USRP B210; uhd-host ships uhd-usrp.rules too, these back it up.
+SUBSYSTEMS=="usb", ATTRS{idVendor}=="2500", ATTRS{idProduct}=="0020", MODE:="0660", GROUP="plugdev", SYMLINK+="uhd-b210", TAG+="uaccess"
+SUBSYSTEMS=="usb", ATTRS{idVendor}=="2500", ATTRS{idProduct}=="0021", MODE:="0660", GROUP="plugdev", TAG+="uaccess"
+SUBSYSTEMS=="usb", ATTRS{idVendor}=="2500", ATTRS{idProduct}=="0022", MODE:="0660", GROUP="plugdev", TAG+="uaccess"
+# Ettus FX3 bootloader (firmware load)
+SUBSYSTEMS=="usb", ATTRS{idVendor}=="2500", ATTRS{idProduct}=="0002", MODE:="0660", GROUP="plugdev", TAG+="uaccess"
+
+# ---- ADALM-Pluto / Signal SDR Pro in Pluto-compatibility mode (libiio over USB) ----
+# AD9361-based; shows up as an Analog Devices USB-composite (serial + USB-Ethernet/CDC).
+SUBSYSTEMS=="usb", ATTRS{idVendor}=="0456", ATTRS{idProduct}=="b673", MODE:="0660", GROUP="plugdev", SYMLINK+="pluto", TAG+="uaccess"
+SUBSYSTEMS=="usb", ATTRS{idVendor}=="0456", ATTRS{idProduct}=="b674", MODE:="0660", GROUP="plugdev", SYMLINK+="signalsdrpro", TAG+="uaccess"
+
+# ---- Ubertooth One (Great Scott Gadgets) — Bluetooth / BLE ----
+SUBSYSTEMS=="usb", ATTRS{idVendor}=="1d50", ATTRS{idProduct}=="6002", MODE:="0660", GROUP="plugdev", SYMLINK+="ubertooth", TAG+="uaccess"
+SUBSYSTEMS=="usb", ATTRS{idVendor}=="ffff", ATTRS{idProduct}=="0004", MODE:="0660", GROUP="plugdev", TAG+="uaccess"
+
+# ---- YARD Stick One + RfCat-family CC1111 dongles (Great Scott Gadgets / legacy) ----
+# Interactive rfcat shell needs r/w; keep ModemManager off the CDC-ACM interface.
+SUBSYSTEMS=="usb", ATTRS{idVendor}=="1d50", ATTRS{idProduct}=="605b", MODE:="0660", GROUP="plugdev", SYMLINK+="yardstickone", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEMS=="usb", ATTRS{idVendor}=="1d50", ATTRS{idProduct}=="6047", MODE:="0660", GROUP="plugdev", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEMS=="usb", ATTRS{idVendor}=="1d50", ATTRS{idProduct}=="6048", MODE:="0660", GROUP="plugdev", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEMS=="usb", ATTRS{idVendor}=="0451", ATTRS{idProduct}=="4715", MODE:="0660", GROUP="plugdev", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
+# RfCat / CC-Bootloader DFU id (firmware upgrade)
+SUBSYSTEMS=="usb", ATTRS{idVendor}=="1d50", ATTRS{idProduct}=="6044", MODE:="0660", GROUP="plugdev", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
+KERNEL=="ttyACM*", ATTRS{idVendor}=="1d50", ATTRS{idProduct}=="605b", ENV{ID_MM_DEVICE_IGNORE}="1"
+
+# ---- Hak5 WiFi Pineapple (USB-Ethernet gadget) ----
+# Mark VII / Nano / Tetra / Enterprise show up as a cdc_ether/rndis NIC at 172.16.42.1.
+# The USB id varies by model and revision, so detection is by gateway at runtime
+# (af-pineapple), not a fixed id here. af-pineapple sets the interface unmanaged and
+# configures host networking / internet sharing.
+
+LABEL="af_hw_end"

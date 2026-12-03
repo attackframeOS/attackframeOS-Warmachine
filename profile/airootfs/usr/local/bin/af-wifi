@@ -1,0 +1,197 @@
+#!/usr/bin/env bash
+# af-wifi — Wi-Fi attack adapters for AttackFrame Warmachine.
+# Knows the whole ALFA USB line-up (and most other adapters), picks the right driver,
+# and handles monitor mode, MAC randomising and the out-of-kernel Realtek drivers.
+#
+#   af-wifi                 list Wi-Fi interfaces: chipset, driver, monitor + injection
+#   af-wifi mon <iface>     put an interface into monitor mode (airmon-ng if present, else iw)
+#   af-wifi managed <iface> back to managed mode
+#   af-wifi mac <iface> [MAC]  randomise (or set) the MAC; 'perm' restores the hardware one
+#   af-wifi fix-axml        work around the AWUS036AXML Bluetooth-vs-Wi-Fi init bug
+#   af-wifi driver          driver status for every attached adapter
+#   af-wifi install-drivers [kver]   build the out-of-kernel Realtek DKMS drivers
+#                           (RTL8814AU/AWUS1900, RTL8821CU/EACS, RTL8812BU/ACU) from morrownr
+#
+# Only test networks you own or are authorised to assess.
+set -uo pipefail
+C=$'\e[38;2;0;240;255m'; M=$'\e[38;2;255;43;214m'; Y=$'\e[38;2;245;255;59m'; G=$'\e[38;2;0;255;179m'
+D=$'\e[38;2;90;110;140m'; R=$'\e[0m'
+SUDO=; ((EUID)) && SUDO=sudo
+say()  { printf '%s>>%s %s\n' "$C" "$R" "$*" >&2; }
+ok()   { printf '  %s✔%s %s\n' "$G" "$R" "$*"; }
+warn() { printf '  %s!%s %s\n' "$Y" "$R" "$*"; }
+have() { command -v "$1" >/dev/null 2>&1; }
+
+# Realtek out-of-kernel DKMS drivers built from morrownr's repos (not packaged for Ubuntu).
+#   "repo|module|package-match"
+MORROWNR=( "8814au|8814au|rtl8814au" "8821cu|8821cu|rtl8821cu" "88x2bu|88x2bu|rtl88x2bu" )
+
+# USB id -> "chipset|driver|ALFA model(s)". Covers the full ALFA USB WiFi line-up
+# (alfa.com.tw) plus common clones. In-kernel drivers need no build; "(DKMS)" ones do.
+wifi_id() {
+  case $1 in
+    # --- Atheros (in-kernel ath9k_htc; needs firmware-ath9k-htc) ---
+    0cf3:9271|0cf3:7015)  echo "AR9271|ath9k_htc (in-kernel)|AWUS036NHA, Tube-UNA/UNAs" ;;
+    # --- MediaTek (in-kernel) ---
+    0e8d:7610)            echo "MT7610U|mt76x0u (in-kernel)|AWUS036ACHM, Tube-UAC2" ;;
+    0e8d:7612|0e8d:7662)  echo "MT7612U|mt76x2u (in-kernel)|AWUS036ACM" ;;
+    0e8d:7961|0e8d:7922)  echo "MT7921AU|mt7921u (in-kernel 5.18+)|AWUS036AXM/AXML/EAXM" ;;
+    # --- Ralink (in-kernel rt2800usb) ---
+    148f:2770|148f:2870)  echo "RT2770/2870|rt2800usb (in-kernel)|AWUS050NH, AWUS051NH" ;;
+    148f:3070|148f:3071|148f:3072) echo "RT3070|rt2800usb (in-kernel)|AWUS036NH/NEH, Tube-UN" ;;
+    148f:3572)            echo "RT3572|rt2800usb (in-kernel)|AWUS051NHv2, AWUS052NH" ;;
+    148f:5370|148f:5372)  echo "RT5370/5372|rt2800usb (in-kernel)|AWUS036 variants" ;;
+    # --- Realtek, in-kernel ---
+    0bda:8187|0bda:8189)  echo "RTL8187L|rtl8187 (in-kernel)|AWUS036H/EW, Tube-UG/UGs" ;;
+    0bda:8179|0bda:f179)  echo "RTL8188EUS|r8188eu/rtl8xxxu (in-kernel)|AWUS036NHV, Tube-UV" ;;
+    0bda:817f|0bda:8176|0bda:8178) echo "RTL8188RU|rtl8192cu (in-kernel)|AWUS036NHR/v2" ;;
+    0bda:818b|0bda:a192)  echo "RTL8192EU|rtl8xxxu (in-kernel)|RTL8192 clones" ;;
+    # --- Realtek, out-of-kernel DKMS ---
+    0bda:8812|0bda:881a|0bda:881b|0bda:881c) echo "RTL8812AU|rtl8812au (DKMS)|AWUS036AC/ACH/EAC, Tube-UAC" ;;
+    0bda:0811|0bda:0820|0bda:a811)           echo "RTL8811AU|rtl8812au (DKMS)|AWUS036ACS" ;;
+    0bda:8813|0bda:8814)  echo "RTL8814AU|8814au (DKMS, morrownr)|AWUS1900" ;;
+    0bda:c820|0bda:c811|0bda:c82c|0bda:2006) echo "RTL8821CU|8821cu (DKMS, morrownr)|AWUS036EACS" ;;
+    0bda:b812|0bda:b81a|0bda:b822)           echo "RTL8812BU|88x2bu (DKMS, morrownr)|AWUS036ACU" ;;
+    # --- Cypress / Broadcom (in-kernel brcmfmac) ---
+    04b4:4373|cf3:4373)   echo "CYW4373E|brcmfmac (in-kernel)|AWUS4374" ;;
+    *) echo "|$2|" ;;
+  esac
+}
+
+iface_usbid() {   # best-effort vid:pid for a wlan iface
+  local dev=$1 p
+  p=$(readlink -f "/sys/class/net/$dev/device" 2>/dev/null) || return 1
+  while [[ $p && $p != / ]]; do
+    [[ -r $p/idVendor && -r $p/idProduct ]] && { echo "$(cat "$p/idVendor"):$(cat "$p/idProduct")"; return 0; }
+    p=$(dirname "$p")
+  done
+  return 1
+}
+
+mon_capable() { iw phy "$1" info 2>/dev/null | sed -n '/Supported interface modes/,/^\s*[A-Za-z]/p' | grep -q '\* monitor'; }
+
+status() {
+  have iw || { warn "iw not installed (apt install iw)"; return 1; }
+  local dev phy drv id info chip model mode up
+  local n
+  for n in /sys/class/net/*; do
+    dev=${n##*/}
+    [[ -d $n/wireless || -d $n/phy80211 ]] || continue
+    phy=$(basename "$(readlink -f "/sys/class/net/$dev/phy80211" 2>/dev/null)" 2>/dev/null)
+    drv=$(basename "$(readlink -f "/sys/class/net/$dev/device/driver" 2>/dev/null)" 2>/dev/null)
+    id=$(iface_usbid "$dev" || echo "")
+    info=$(wifi_id "$id" "$drv"); chip=${info%%|*}; model=${info##*|}
+    mode=$(iw dev "$dev" info 2>/dev/null | awk '/type/{print $2; exit}')
+    up=$(cat "/sys/class/net/$dev/operstate" 2>/dev/null)
+    printf '%s%-12s%s %s  [%s]\n' "$M" "$dev" "$R" "${model:-Wi-Fi adapter}" "$up"
+    printf '   chipset %-12s driver %-18s %s\n' "${chip:-?}" "${drv:-?}" "${id:+usb $id}"
+    printf '   mode %-10s monitor %s   injection %s\n' "${mode:-?}" \
+      "$(mon_capable "$phy" && echo "${G}yes${R}" || echo "${D}no${R}")" \
+      "$( [[ $chip == RTL88* || $chip == MT7921* ]] && echo "${G}yes${R}" || echo "${D}test with aireplay-ng --test${R}")"
+  done
+}
+
+mon() {
+  local dev=${1:?iface}; say "monitor mode on $dev"
+  if have airmon-ng; then
+    $SUDO airmon-ng check kill >/dev/null 2>&1
+    $SUDO airmon-ng start "$dev" && return
+  fi
+  $SUDO ip link set "$dev" down \
+    && { $SUDO iw dev "$dev" set type monitor || $SUDO iw dev "$dev" set monitor control; } \
+    && $SUDO ip link set "$dev" up && ok "$dev is in monitor mode (iw)" \
+    || warn "could not set monitor mode on $dev"
+}
+
+managed() {
+  local dev=${1:?iface}; say "managed mode on $dev"
+  $SUDO ip link set "$dev" down && $SUDO iw dev "$dev" set type managed && $SUDO ip link set "$dev" up
+  have systemctl && $SUDO systemctl restart NetworkManager 2>/dev/null || true
+  ok "$dev is back in managed mode"
+}
+
+mac() {
+  local dev=${1:?iface} val=${2:-random}
+  have macchanger || { warn "macchanger not installed"; return 1; }
+  $SUDO ip link set "$dev" down
+  case $val in
+    perm) $SUDO macchanger -p "$dev" ;;
+    random) $SUDO macchanger -r "$dev" ;;
+    *) $SUDO macchanger -m "$val" "$dev" ;;
+  esac
+  $SUDO ip link set "$dev" up
+}
+
+fix_axml() {
+  # The AWUS036AXML's Bluetooth function can stop mt7921u from binding the Wi-Fi function.
+  # Blacklist the BT function for THIS adapter only (by USB id), via a btusb quirk — the
+  # internal Bluetooth keeps working.
+  say "applying the AWUS036AXML Bluetooth init workaround"
+  printf '# AttackFrame: ignore the AWUS036AXML Bluetooth function so mt7921u binds Wi-Fi\n%s\n' \
+    'ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="0e8d", ATTR{idProduct}=="0608", ATTR{authorized}="0"' \
+    | $SUDO tee /etc/udev/rules.d/91-attackframe-axml-bt.rules >/dev/null
+  $SUDO udevadm control --reload-rules && $SUDO udevadm trigger
+  ok "done — replug the adapter. Undo: sudo rm /etc/udev/rules.d/91-attackframe-axml-bt.rules"
+}
+
+have_mod() { modinfo "$1" >/dev/null 2>&1; }
+
+driver() {
+  say "in-kernel drivers (no build needed — just firmware)"
+  local m
+  for m in ath9k_htc mt76x0u mt76x2u mt7921u rt2800usb rtl8187 rtl8xxxu rtl8192cu brcmfmac; do
+    have_mod "$m" && printf '  %s✔%s %s\n' "$G" "$R" "$m" || printf '  %s·%s %s (not built in this kernel)\n' "$D" "$R" "$m"
+  done
+  echo; say "out-of-kernel Realtek DKMS drivers"
+  # rtl8812au covers RTL8811AU/8812AU/8821AU (apt: rtl8812au-dkms)
+  if have_mod 8812au || have_mod 88XXau; then ok "rtl8812au (8811au/8812au/8821au) — AWUS036AC/ACH/ACS/EAC"
+  else warn "rtl8812au not built — apt install rtl8812au-dkms"; fi
+  local entry mod pkg
+  for entry in "${MORROWNR[@]}"; do
+    mod=$(cut -d'|' -f2 <<<"$entry"); pkg=$(cut -d'|' -f3 <<<"$entry")
+    if have_mod "$mod"; then ok "$pkg ($mod) built"
+    elif have dkms && $SUDO dkms status 2>/dev/null | grep -qi "$mod"; then ok "$pkg registered in DKMS"
+    else warn "$pkg ($mod) not built — af-wifi install-drivers"; fi
+  done
+}
+
+install_drivers() {
+  local kver=${1:-$(uname -r)} entry repo mod pkg src name ver built=0
+  have dkms || { warn "dkms not installed (apt install dkms)"; return 1; }
+  have git  || { warn "git not installed (apt install git)"; return 1; }
+  [[ -d /lib/modules/$kver/build || -d /usr/src/linux-headers-$kver ]] \
+    || warn "no kernel headers for $kver — install linux-headers-$kver first (build may fail)"
+  for entry in "${MORROWNR[@]}"; do
+    repo=${entry%%|*}; mod=$(cut -d'|' -f2 <<<"$entry"); pkg=$(cut -d'|' -f3 <<<"$entry")
+    if have_mod "$mod" || $SUDO dkms status 2>/dev/null | grep -qi "$mod"; then ok "$pkg already present"; continue; fi
+    src=$(mktemp -d)
+    say "fetching $pkg from morrownr/$repo"
+    if ! git clone --depth 1 "https://github.com/morrownr/$repo" "$src" >/dev/null 2>&1; then
+      warn "clone of $repo failed (network?)"; rm -rf "$src"; continue; fi
+    name=$(sed -n 's/^\s*PACKAGE_NAME="\?\([^"]*\)"\?.*/\1/p' "$src/dkms.conf" | head -1)
+    ver=$(sed -n 's/^\s*PACKAGE_VERSION="\?\([^"]*\)"\?.*/\1/p' "$src/dkms.conf" | head -1)
+    [[ -n $name && -n $ver ]] || { warn "$repo: no usable dkms.conf"; rm -rf "$src"; continue; }
+    $SUDO rm -rf "/usr/src/$name-$ver"
+    $SUDO cp -r "$src" "/usr/src/$name-$ver"; rm -rf "$src"
+    $SUDO dkms add -m "$name" -v "$ver" >/dev/null 2>&1 || true
+    if $SUDO dkms build -m "$name" -v "$ver" -k "$kver" >/dev/null 2>&1 \
+       && $SUDO dkms install --force -m "$name" -v "$ver" -k "$kver" >/dev/null 2>&1; then
+      ok "$pkg $ver built for $kver"; built=$((built + 1))
+    else
+      warn "$pkg build failed — see /var/lib/dkms/$name/$ver/build/make.log (needs linux-headers-$kver)"
+    fi
+  done
+  ((built)) && { $SUDO depmod -a "$kver" 2>/dev/null || true; say "$built driver(s) installed — replug the adapter"; }
+}
+
+case ${1:-status} in
+  status|"") status ;;
+  mon)     shift; mon "$@" ;;
+  managed) shift; managed "$@" ;;
+  mac)     shift; mac "$@" ;;
+  fix-axml) fix_axml ;;
+  driver)  driver ;;
+  install-drivers) shift; install_drivers "$@" ;;
+  -h|--help|help) awk 'NR==1{next} /^#/{sub(/^# ?/,"");print;next} {exit}' "$0" ;;
+  *) echo "usage: af-wifi [status|mon <if>|managed <if>|mac <if> [MAC|perm]|fix-axml|driver|install-drivers [kver]]" >&2; exit 2 ;;
+esac

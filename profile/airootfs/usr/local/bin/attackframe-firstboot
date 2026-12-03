@@ -42,6 +42,19 @@ fi
 for d in /usr/share/icons/hicolor /usr/share/icons/AttackFrame-*; do gtk-update-icon-cache -qf "$d" 2>/dev/null || true; done
 dconf update 2>/dev/null || true
 
+# ---- SDR / RF hardware: reload udev rules, build the ALFA ACH driver -------
+if [[ -f /etc/udev/rules.d/90-attackframe-hardware.rules ]]; then
+  udevadm control --reload-rules 2>/dev/null || true
+  udevadm trigger --subsystem-match=usb 2>/dev/null || true
+fi
+# On an installed system, build the out-of-kernel RTL8812AU driver for the running
+# kernel if the ISO's build didn't match it. Backgrounded so boot isn't held up.
+if (( ! LIVE )) && command -v dkms >/dev/null 2>&1 \
+   && ! { modinfo 88XXau >/dev/null 2>&1 || modinfo 8812au >/dev/null 2>&1; } \
+   && dkms status 2>/dev/null | grep -qi '8812au\|88xxau'; then
+  ( dkms autoinstall >/dev/null 2>&1 || true ) &
+fi
+
 # ---- live operator ---------------------------------------------------------
 # casper creates "ghost" (autologin, passwordless sudo) before we run
 if (( LIVE )); then

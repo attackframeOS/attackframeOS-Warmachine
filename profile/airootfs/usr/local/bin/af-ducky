@@ -1,0 +1,153 @@
+#!/usr/bin/env bash
+# af-ducky — USB Rubber Ducky payload encoder for AttackFrame Warmachine.
+#
+#   af-ducky encode <script.txt> [-o inject.bin] [-l us]   compile DuckyScript → inject.bin
+#   af-ducky deploy <inject.bin> [mountpoint]              copy inject.bin to the Ducky SD card
+#   af-ducky run <script.txt> [mountpoint]                 encode, then deploy in one step
+#   af-ducky new <name.txt>                                write a starter DuckyScript
+#   af-ducky layouts                                       list keyboard layouts
+#
+# Encoders used, in order: the Hak5 duckencoder.jar (needs Java), the Python ducktoolkit,
+# or a built-in DuckyScript 1.0 encoder (US layout) so it always works offline.
+# DuckyScript 1.0 inject.bin runs on the classic Ducky and the 2022 Ducky; DuckyScript 3.0
+# control-flow / extensions need Hak5 Payload Studio (https://payloadstudio.hak5.org).
+#
+# Only deploy payloads to devices and systems you are authorised to test.
+set -uo pipefail
+C=$'\e[38;2;0;240;255m'; Y=$'\e[38;2;245;255;59m'; G=$'\e[38;2;0;255;179m'; R=$'\e[0m'
+say()  { printf '%s>>%s %s\n' "$C" "$R" "$*" >&2; }
+ok()   { printf '  %s✔%s %s\n' "$G" "$R" "$*"; }
+warn() { printf '  %s!%s %s\n' "$Y" "$R" "$*" >&2; }
+have() { command -v "$1" >/dev/null 2>&1; }
+JAR=${AF_DUCKENCODER_JAR:-/usr/share/attackframe/duckencoder.jar}
+
+encode() {
+  local in="" out="" layout=us
+  while (($#)); do
+    case $1 in
+      -o) out=$2; shift ;; -l) layout=$2; shift ;;
+      -*) warn "unknown option $1"; return 2 ;;
+      *) in=$1 ;;
+    esac; shift
+  done
+  [[ -f $in ]] || { warn "usage: af-ducky encode <script.txt> [-o inject.bin] [-l layout]"; return 2; }
+  out=${out:-${in%.*}.inject.bin}; [[ $out == */* || $out != inject.bin ]] || out=inject.bin
+  if [[ -f $JAR ]] && have java; then
+    say "encoding with duckencoder.jar ($layout)"
+    java -jar "$JAR" -i "$in" -o "$out" -l "$layout" && { ok "wrote $out"; return; }
+    warn "duckencoder.jar failed — falling back"
+  fi
+  if have ducktools.py || python3 -c 'import ducktoolkit' 2>/dev/null; then
+    say "encoding with ducktoolkit ($layout)"
+    if have ducktools.py; then ducktools.py -l "$layout" -e "$in" "$out" && { ok "wrote $out"; return; }
+    else python3 - "$in" "$out" "$layout" <<'PY' && { ok "wrote $out (ducktoolkit)"; return; }
+import sys
+from ducktoolkit import encoder
+src, out, lang = sys.argv[1], sys.argv[2], sys.argv[3]
+open(out, "wb").write(bytes(encoder.encode_script(open(src).read(), lang)))
+PY
+    fi
+    warn "ducktoolkit failed — using the built-in encoder"
+  fi
+  say "encoding with the built-in DuckyScript 1.0 encoder (us)"
+  python3 - "$in" "$out" <<'PY' && ok "wrote $out (built-in)"
+import sys
+src, out = sys.argv[1], sys.argv[2]
+# HID usage IDs, US layout
+mod = {"CTRL":0x01,"CONTROL":0x01,"SHIFT":0x02,"ALT":0x04,"GUI":0x08,"WINDOWS":0x08,"COMMAND":0x08}
+key = {}
+for i,c in enumerate("abcdefghijklmnopqrstuvwxyz"): key[c]=0x04+i; key[c.upper()]=0x04+i
+for i,c in enumerate("1234567890"): key[c]=0x1e+i
+key.update({"ENTER":0x28,"RETURN":0x28,"ESC":0x29,"ESCAPE":0x29,"BACKSPACE":0x2a,"DELETE":0x4c,"DEL":0x4c,
+"TAB":0x2b,"SPACE":0x2c," ":0x2c,"-":0x2d,"=":0x2e,"[":0x2f,"]":0x30,"\\":0x31,";":0x33,"'":0x34,
+"`":0x35,",":0x36,".":0x37,"/":0x38,"CAPSLOCK":0x39,
+"F1":0x3a,"F2":0x3b,"F3":0x3c,"F4":0x3d,"F5":0x3e,"F6":0x3f,"F7":0x40,"F8":0x41,"F9":0x42,"F10":0x43,
+"F11":0x44,"F12":0x45,"PRINTSCREEN":0x46,"SCROLLLOCK":0x47,"PAUSE":0x48,"BREAK":0x48,"INSERT":0x49,
+"HOME":0x4a,"PAGEUP":0x4b,"END":0x4d,"PAGEDOWN":0x4e,"RIGHT":0x4f,"RIGHTARROW":0x4f,"LEFT":0x50,
+"LEFTARROW":0x50,"DOWN":0x51,"DOWNARROW":0x51,"UP":0x52,"UPARROW":0x52,"NUMLOCK":0x53,
+"MENU":0x76,"APP":0x76})
+shifted = {c:0x1e+i for i,c in enumerate("!@#$%^&*()")}
+shifted.update({"_":0x2d,"+":0x2e,"{":0x2f,"}":0x30,"|":0x31,":":0x33,'"':0x34,"~":0x35,"<":0x36,">":0x37,"?":0x38})
+out_b = bytearray()
+def emit(code, m=0): out_b.extend((code & 0xff, m & 0xff))
+def delay(ms):
+    if ms <= 0: return
+    while ms > 0:
+        n = min(ms, 255); out_b.extend((0x00, n)); ms -= n   # delay = (0x00, n ms)
+default_delay = 0
+def ch(c):
+    if c in shifted: emit(shifted[c], 0x02)
+    elif c in key: emit(key[c], 0x02 if c.isupper() else 0)
+    else: emit(0,0)
+for raw in open(src, encoding="utf-8", errors="replace"):
+    line = raw.rstrip("\r\n")
+    if not line.strip() or line.lstrip().startswith(("REM","//")): continue
+    parts = line.split(" ")
+    cmd = parts[0].upper()
+    rest = line[len(parts[0]):].lstrip()
+    if cmd in ("DEFAULTDELAY","DEFAULT_DELAY"): default_delay = int(rest or 0); continue
+    if cmd == "DELAY": delay(int(rest or 0)); continue
+    if cmd == "STRING":
+        for c in rest: ch(c)
+    elif cmd == "STRINGLN":
+        for c in rest: ch(c)
+        emit(key["ENTER"],0)
+    else:
+        # modifier combo and/or named key, e.g. GUI r | CTRL ALT DEL | ENTER
+        m = 0; code = 0; toks = line.split(" ")
+        for t in toks:
+            u = t.upper()
+            if u in mod: m |= mod[u]
+            elif u in key: code = key[u]
+            elif len(t)==1 and t in key: code = key[t]
+        emit(code, m)
+    if default_delay: delay(default_delay)
+open(out,"wb").write(bytes(out_b))
+PY
+}
+
+find_sd() {
+  # a mounted FAT volume that is removable and either empty-ish or already holds inject.bin
+  local mp
+  while read -r _dev mp _; do
+    [[ $mp == /media/* || $mp == /mnt/* || $mp == /run/media/* ]] || continue
+    [[ -w $mp ]] || continue
+    echo "$mp"; return 0
+  done < <(findmnt -rn -t vfat,exfat,fat -o SOURCE,TARGET 2>/dev/null)
+  return 1
+}
+
+deploy() {
+  local bin=${1:?inject.bin} mp=${2:-}
+  [[ -f $bin ]] || { warn "no such file: $bin"; return 1; }
+  [[ -n $mp ]] || mp=$(find_sd) || { warn "no FAT SD card mounted — mount the Ducky's microSD, or pass the path"; return 1; }
+  cp "$bin" "$mp/inject.bin" && sync && ok "deployed → $mp/inject.bin  (eject, then arm the Ducky)"
+}
+
+new_payload() {
+  local f=${1:?name.txt}
+  [[ -e $f ]] && { warn "$f exists"; return 1; }
+  cat > "$f" <<'EOF'
+REM AttackFrame Warmachine — DuckyScript starter (authorised testing only)
+DEFAULT_DELAY 50
+DELAY 1000
+REM open a run dialog on Windows and show a message
+GUI r
+DELAY 300
+STRING notepad
+ENTER
+DELAY 500
+STRING Hello from AttackFrame. Authorised test only.
+EOF
+  ok "wrote $f — edit it, then: af-ducky run $f"
+}
+
+case ${1:-} in
+  encode) shift; encode "$@" ;;
+  deploy) shift; deploy "$@" ;;
+  run)    shift; s=${1:?script.txt}; mp=${2:-}; bin=${s%.*}.inject.bin; encode "$s" -o "$bin" && deploy "$bin" "$mp" ;;
+  new)    shift; new_payload "$@" ;;
+  layouts) echo "us gb de fr es it pt ru be dk no sv fi ch  (duckencoder.jar / ducktoolkit; built-in = us only)" ;;
+  -h|--help|help) awk 'NR==1{next} /^#/{sub(/^# ?/,"");print;next} {exit}' "$0" ;;
+  *) echo "usage: af-ducky [encode <in> [-o out] [-l layout]|deploy <bin> [mnt]|run <in> [mnt]|new <name>|layouts]" >&2; exit 2 ;;
+esac

@@ -45,7 +45,7 @@ favorite-apps=['org.gnome.Terminal.desktop', 'attackframe-arsenal.desktop', 'fir
 name='AttackFrame'
 
 [org/gnome/desktop/app-folders]
-folder-children=['af-recon', 'af-web', 'af-exploit', 'af-crack', 'af-wireless', 'af-sniff', 'af-ad', 'af-reverse', 'af-forensics', 'af-pivot', 'af-sdr', 'af-wardrive', 'af-sigint', 'af-hamsat']
+folder-children=['af-recon', 'af-web', 'af-exploit', 'af-crack', 'af-wireless', 'af-sniff', 'af-ad', 'af-reverse', 'af-forensics', 'af-pivot', 'af-sdr', 'af-wardrive', 'af-sigint', 'af-hamsat', 'af-device']
 
 [org/gnome/desktop/app-folders/folders/af-recon]
 name='01 // RECON'
@@ -115,6 +115,11 @@ translate=false
 [org/gnome/desktop/app-folders/folders/af-hamsat]
 name='14 // HAM+SAT'
 categories=['X-AttackFrame-HamSat']
+translate=false
+
+[org/gnome/desktop/app-folders/folders/af-device]
+name='15 // DEVICES'
+categories=['X-AttackFrame-Device']
 translate=false
 
 [org/gnome/terminal/legacy]

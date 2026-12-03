@@ -1,0 +1,8 @@
+# Flipper Zero — serial CLI + DFU, non-root access (AttackFrame Warmachine).
+# Matches the rules qFlipper installs. The STM32 shows up as 0483:5740 in normal mode and
+# 0483:df11 in the DFU bootloader. ModemManager is kept off the CDC-ACM port so the CLI works.
+# Flipper Zero serial port
+SUBSYSTEMS=="usb", ATTRS{idVendor}=="0483", ATTRS{idProduct}=="5740", ATTRS{manufacturer}=="Flipper Devices Inc.", TAG+="uaccess", MODE="0660", GROUP="dialout", SYMLINK+="flipper", ENV{ID_MM_DEVICE_IGNORE}="1"
+KERNEL=="ttyACM*", ATTRS{idVendor}=="0483", ATTRS{idProduct}=="5740", ENV{ID_MM_DEVICE_IGNORE}="1"
+# Flipper Zero DFU (firmware flashing via dfu-util)
+SUBSYSTEMS=="usb", ATTRS{idVendor}=="0483", ATTRS{idProduct}=="df11", TAG+="uaccess", MODE="0660", GROUP="plugdev"

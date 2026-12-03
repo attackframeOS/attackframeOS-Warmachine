@@ -12,11 +12,27 @@ rtl-sdr                 rtl_test
 hackrf                  hackrf_info
 airspy                  airspy_info
 airspyhf                airspyhf_info
+# bladeRF (all models): library, CLI, FX3 firmware and the FPGA bitstreams
 bladerf                 bladeRF-cli
+libbladerf2
+bladerf-firmware-fx3
+bladerf-fpga-hostedx40
+bladerf-fpga-hostedx115
+bladerf-fpga-hostedxa4
+bladerf-fpga-hostedxa9
 limesuite               LimeUtil
+# UHD = USRP B210 support and Signal SDR Pro in B210-compatibility mode
 uhd-host                uhd_find_devices
+libuhd-dev
+# libiio / libad9361 = ADALM-Pluto and Signal SDR Pro in Pluto-compatibility mode
+libiio-utils            iio_info
+libiio-dev
+libad9361-0
+libad9361-dev
 soapysdr-tools          SoapySDRUtil
 soapysdr-module-all
+soapysdr-module-bladerf
+soapysdr-module-uhd
 gnuradio                gnuradio-companion
 gr-osmosdr
 gr-fosphor
@@ -59,6 +75,30 @@ bluez-tools
 btscanner               btscanner
 wireshark               wireshark
 tshark                  tshark
+# ---- Wi-Fi attack adapters + drivers -----------------------------------------
+# Covers the full ALFA USB line-up. Most (AR9271, RT3070/3572, RTL8187L, RTL8188EUS,
+# MT7610U/7612U/7921AU) are in-kernel and need only firmware. The Realtek RTL8811AU/
+# 8812AU/8821AU adapters (AWUS036AC/ACH/ACS/EAC) use rtl8812au-dkms. The RTL8814AU
+# (AWUS1900), RTL8821CU (AWUS036EACS) and RTL8812BU (AWUS036ACU) DKMS drivers aren't
+# packaged for Ubuntu — `af-wifi install-drivers` builds them from morrownr's repos.
+dkms
+rtl8812au-dkms
+linux-firmware
+firmware-ath9k-htc
+# Tube-U4G / U4Gv2 LTE sticks switch from mass-storage to a modem on plug-in
+usb-modeswitch
+usb-modeswitch-data
+# host-side internet sharing for the WiFi Pineapple
+iptables                iptables
+# ---- Flipper Zero + USB Rubber Ducky -----------------------------------------
+# Flipper: qFlipper desktop app, serial CLI (python3-serial + tio), DFU flashing (dfu-util)
+qflipper                qFlipper
+python3-serial
+tio                     tio
+dfu-util                dfu-util
+# USB Rubber Ducky: Java for the Hak5 duckencoder.jar (fetched at build); af-ducky also
+# has a built-in DuckyScript 1.0 encoder, so Java is optional.
+default-jre-headless    java
 # ---- SIGINT decoders -----------------------------------------------------------
 rtl-433                 rtl_433
 dump1090-mutability     dump1090-mutability

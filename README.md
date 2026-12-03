@@ -145,21 +145,49 @@ Budget about **100 GB** free disk: a 4 GB ISO, a ~15 GB DragonOS root, GNOME and
 
 | Folder | Tools (launchers appear only for what's installed — `profile/airootfs/usr/share/attackframe/sigint.tsv`) |
 | --- | --- |
-| `11 // SDR` | Gqrx, SDR++, SDRangel, CubicSDR, GNU Radio Companion, Inspectrum, URH, CyberEther, SDRconnect, SDRReceiver, HackRF tools, Spectrum Sweep, SoapySDR probe, SDR Doctor |
-| `12 // WARDRIVE` | Wardrive, Kismet Web UI, GPS Status, WiGLE Export, Airodump-ng, Wavemon, horst, hcxdumptool, Ubertooth, BTScanner, GpsPrune, Viking |
-| `13 // SIGINT` | rtl_433, dump1090, multimon-ng, Dire Wolf, gr-gsm, FALCON, LTE Cell Scanner, SDRTrunk, DSD-FME, Kalibrate, AIS-catcher, welle.io |
+| `11 // SDR` | Gqrx, SDR++, SDRangel, CubicSDR, GNU Radio Companion, Inspectrum, URH, CyberEther, SDRconnect, SDRReceiver, HackRF tools, bladeRF, Signal SDR Pro, Spectrum Sweep, SoapySDR probe, SDR Doctor |
+| `12 // WARDRIVE` | Wardrive, Wi-Fi Adapters, WiFi Pineapple, Kismet Web UI, GPS Status, WiGLE Export, Airodump-ng, Wavemon, horst, hcxdumptool, Ubertooth, BTScanner, GpsPrune, Viking |
+| `13 // SIGINT` | rtl_433, dump1090, multimon-ng, Dire Wolf, gr-gsm, FALCON, LTE Cell Scanner, SDRTrunk, DSD-FME, Kalibrate, AIS-catcher, welle.io, RfCat (YARD Stick One) |
 | `14 // HAM+SAT` | SatDump, Gpredict, GNSS-SDR, WSJT-X, JTDX, JS8Call, Fldigi, QSSTV, QLog, CHIRP, Xastir, FreeDV |
+| `15 // DEVICES` | qFlipper, Flipper CLI, USB Rubber Ducky encoder |
 
 DragonOS's own menu entries for the same programs are hidden in GNOME only (LXQt keeps them). The icon themes also cover the upstream icon names (`gqrx`, `sdrpp`, `gnuradio-grc`, `wsjtx_icon` …), so stock launchers match the look too.
+
+### Supported hardware (native, on the host)
+
+Drivers, firmware and udev rules ship in the image — plug the device in and it works, no per-device setup. Non-root access is through the `plugdev` group (the live user is added at boot); stable `/dev` symlinks are created (`/dev/hackrf-one`, `/dev/bladerf`, `/dev/yardstickone`, …). Rules: `profile/airootfs/etc/udev/rules.d/90-attackframe-hardware.rules` (validated with `udevadm verify`).
+
+| Device | How it's supported |
+| --- | --- |
+| **RTL-SDR** (RTL2832U) | `rtl-sdr` + SoapySDR; the DVB-T TV driver is blacklisted so the stick is free for SDR |
+| **HackRF One** and **HackRF Pro** | `hackrf` host tools + libhackrf; the Pro is backward-compatible and uses the same tools and workflow as the One |
+| **bladeRF** (x40/x115 and 2.0 micro xA4/xA5/xA9) | `bladerf` + libbladeRF, with the **FX3 firmware and all FPGA bitstreams** baked in (`/usr/share/Nuand/bladeRF`); `af-sdr bladerf` shows and flashes them |
+| **Signal SDR Pro** (signalens, AD9361) | runs in its two compatibility modes — **ADALM-Pluto** via `libiio`/`libad9361`, and **USRP B210** via `uhd-host` — so GQRX, GNU Radio and SDR++ reach it. `af-sdr signalsdr` probes both |
+| **ALFA USB Wi-Fi — the whole line-up** | every current ALFA adapter is recognised and gets the right driver (`af-wifi` names the chipset + driver per device). In-kernel, firmware only: **AR9271** (AWUS036NHA, Tube-UNA), **RT3070/3572** (AWUS036NH/NEH, AWUS051/052), **RTL8187L** (AWUS036H/EW), **RTL8188EUS** (AWUS036NHV), **RTL8188RU** (AWUS036NHR), **MT7610U** (AWUS036ACHM), **MT7612U** (AWUS036ACM), **MT7921AU** (AWUS036AXM/AXML/EAXM), **CYW4373E** (AWUS4374). DKMS: **RTL8811AU/8812AU/8821AU** (AWUS036AC/ACH/ACS/EAC/Tube-UAC) via `rtl8812au-dkms`; **RTL8814AU** (AWUS1900), **RTL8821CU** (AWUS036EACS) and **RTL8812BU** (AWUS036ACU) built from morrownr's repos by `af-wifi install-drivers` (baked into the image at build). The Tube-U4G LTE sticks get `usb-modeswitch` |
+| **ALFA AWUS036AXML** quirk | `af-wifi fix-axml` works around the MT7921AU Bluetooth-vs-Wi-Fi init bug on kernels that hit it |
+| **Hak5 WiFi Pineapple** (Mark IV–VII, Nano, Tetra, Enterprise) | recognised as a USB-Ethernet gadget; `af-pineapple` sets up host networking and optional internet sharing, and opens the web UI |
+| **Flipper Zero** | `qFlipper` desktop app + udev rules (serial `0483:5740` and DFU `0483:df11`); `af-flipper` gives a serial CLI, one-shot commands, and a screen capture over USB. ModemManager is kept off its port |
+| **USB Rubber Ducky** (classic + 2022) | `af-ducky` compiles DuckyScript to `inject.bin` and deploys it to the microSD. It uses the Hak5 `duckencoder.jar` or a built-in DuckyScript 1.0 encoder, so it works offline. DuckyScript 3.0 control-flow still needs Hak5 Payload Studio |
+| **Ubertooth One** | `ubertooth` tools + udev; Bluetooth/BLE sniffing (also a Kismet capture source) |
+| **YARD Stick One** | **RfCat** (installed from PyPI — not in Ubuntu) + udev; ModemManager is kept off the CDC-ACM port. `rfcat -r` or the RFCAT launcher |
+
+Also covered by the same rules: Airspy, LimeSDR, Ettus USRP B2xx, ADALM-Pluto, FUNcube. HackRF add-ons (Opera Cake, PortaPack) work through the HackRF tools as usual.
 
 ### Radio commands
 
 | Command | What it does |
 | --- | --- |
 | `af-sdr` | list connected SDRs / GPS / Wi-Fi (monitor-capable?) / Bluetooth, driver + group checks |
-| `af-sdr test` | each radio's self-test: `rtl_test`, `hackrf_info`, `airspy_info`, `bladeRF-cli`, `LimeUtil`, `uhd_find_devices`, `SoapySDRUtil` |
-| `af-sdr fix` | blacklist the DVB-T driver that grabs RTL-SDR sticks, reload udev, add you to `plugdev`/`dialout`/`wireshark`/`kismet` |
+| `af-sdr test` | each radio's self-test: `rtl_test`, `hackrf_info`, `bladeRF-cli`, `uhd_find_devices`, `iio_info`, `LimeUtil`, `SoapySDRUtil`, `ubertooth-util`, YARD Stick One |
+| `af-sdr fix` | blacklist the DVB-T driver that grabs RTL-SDR sticks, build the ALFA ACH driver, reload udev, add you to `plugdev`/`dialout`/`wireshark`/`kismet` |
 | `af-sdr sweep 400:470` | wideband survey to `~/sigint/sweeps/*.csv` (`hackrf_sweep`, else `rtl_power`) |
+| `af-sdr bladerf` | bladeRF firmware / FPGA bitstream status, and how to flash them |
+| `af-sdr signalsdr` | Signal SDR Pro: probe its ADALM-Pluto (libiio) and USRP B210 (UHD) compatibility modes |
+| `af-wifi` | ALFA AWUS036ACH / AXML: chipset + driver status, monitor mode (`af-wifi mon wlan1`), MAC randomise, `fix-axml` BT workaround |
+| `af-wifi install-drivers` | build the out-of-kernel Realtek DKMS drivers (RTL8814AU / 8821CU / 8812BU) from morrownr for the running kernel |
+| `af-pineapple` | Hak5 WiFi Pineapple (all versions): find the USB-Ethernet NIC, configure it, open the UI, `share` your uplink to it |
+| `af-flipper` | Flipper Zero: `qFlipper`, `af-flipper cli` (serial shell), `af-flipper cmd "device_info"`, `af-flipper screenshot` |
+| `af-ducky` | USB Rubber Ducky: `af-ducky run payload.txt` encodes DuckyScript → `inject.bin` and copies it to the SD card; `af-ducky new` for a starter |
 | `af-gps` | point gpsd at a USB GPS and show `cgps`; `af-gps fix` prints a one-line position |
 | `af-wardrive start [-i wlan1] [-b] [-r] [-a] [-n name]` | Kismet session with GPS in `~/wardrive/<date>`. Wi-Fi radios are picked automatically, never your uplink. Optional Bluetooth, rtl_433 and ADS-B sources |
 | `af-wardrive stop` | stop Kismet and export **WiGLE CSV** (`.csv.gz`), **KML** and pcapng |
@@ -180,7 +208,7 @@ sudo ./scripts/install-sigint.sh --assets-only       # just icons, wallpapers, l
 
 ### Artwork
 
-- `scripts/gen-sigint-icons.py`: 49 radio-tool icons plus 4 folder badges (SD, WD, SI, HS) for both the Neon and Ghost themes. Previews are in `assets/icon-themes/preview-SIGINT-*.png`.
+- `scripts/gen-sigint-icons.py`: 56 tool icons plus 5 folder badges (SD, WD, SI, HS) for both the Neon and Ghost themes. Previews are in `assets/icon-themes/preview-SIGINT-*.png`.
 - `scripts/gen-wallpapers-sigint.py`: 14 wallpapers (`af-sig-*`): Warmachine (the new default), Waterfall, Spectrum, Constellation, ADS-B Scope, Wardrive Map, Orbits, Yagi, Tuning Dial, Smith Chart, Cell Survey, Decode Wall, Oscilloscope and BLE Swarm. Callsigns, SSIDs and readings in them are made up.
 - `scripts/render-wallpapers.sh` regenerates everything and renders 4K PNGs.
 

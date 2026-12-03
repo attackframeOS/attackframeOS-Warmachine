@@ -18,12 +18,16 @@ urh	SDR	gui	urh	Universal Radio Hacker	Investigate and replay wireless protocols
 cyberether	SDR	gui	cyberether	CyberEther	GPU spectrum and signal visualiser	cyberether
 sdrconnect	SDR	gui	SDRconnect|sdrconnect	SDRconnect	SDRplay receiver application	sdrconnect
 sdrreceiver	SDR	gui	SDRReceiver|sdrreceiver	SDRReceiver	Multi-VFO receiver feeding decoders	sdrreceiver
-hackrf	SDR	cli	hackrf_info	HackRF Tools	hackrf_info, hackrf_transfer, hackrf_sweep	hackrf
+hackrf	SDR	cli	hackrf_info	HackRF Tools	HackRF One / Pro: hackrf_info, hackrf_sweep	hackrf
+bladerf	SDR	term	af-sdr bladerf	bladeRF	bladeRF firmware / FPGA status and control	bladerf
+signalsdr	SDR	term	af-sdr signalsdr	Signal SDR Pro	Probe its Pluto (libiio) and B210 (UHD) modes	signalsdr
 spectrum-sweep	SDR	term	af-sdr sweep	Spectrum Sweep	Wideband hackrf_sweep / rtl_power survey to CSV	spectrum
 soapy	SDR	term	SoapySDRUtil --find	SoapySDR Probe	List every radio SoapySDR can open	soapy
 sdr-doctor	SDR	term	af-sdr	SDR Doctor	Detect radios, fix DVB driver + udev, test them	sdr-doctor
 # ---- 12 // WARDRIVE
 wardrive	Wardrive	term	af-wardrive menu	Wardrive	Kismet + GPS drive session, WiGLE/KML export	wardrive
+wifi-adapters	Wardrive	term	af-wifi	Wi-Fi Adapters	ALFA ACH/AXML: monitor mode, MAC, drivers	wifi
+pineapple	Wardrive	term	af-pineapple	WiFi Pineapple	Hak5 Pineapple host networking + sharing	pineapple
 kismet-ui	Wardrive	gui	af-wardrive ui	Kismet Web UI	Open the Kismet dashboard (starts Kismet if needed)	kismet
 gps	Wardrive	term	af-gps	GPS Status	gpsd fix, satellites and position (cgps)	gps
 wigle-export	Wardrive	term	af-wardrive export	WiGLE Export	Convert drive logs to WiGLE CSV, KML and pcap	wigle
@@ -48,6 +52,7 @@ dsd	SIGINT	cli	dsd-fme|dsd	DSD-FME	Digital voice decoder (DMR, P25, NXDN)	dsd
 kalibrate	SIGINT	cli	kal	Kalibrate	Measure SDR clock error against GSM	kalibrate
 ais	SIGINT	cli	AIS-catcher|rtl_ais	AIS-catcher	Marine AIS vessel decoder	ais
 welle	SIGINT	gui	welle-io	welle.io	DAB / DAB+ digital radio	dab
+rfcat	SIGINT	term	rfcat -r	RfCat	YARD Stick One sub-GHz interactive shell	rfcat
 # ---- 14 // HAM+SAT
 satdump	HamSat	gui	satdump-ui|satdump	SatDump	Weather and imaging satellite decoder	satdump
 gpredict	HamSat	gui	gpredict	Gpredict	Satellite tracking and pass prediction	gpredict
@@ -61,3 +66,7 @@ qlog	HamSat	gui	qlog	QLog	Amateur radio logbook	qlog
 chirp	HamSat	gui	chirp|chirpw	CHIRP	Program handheld radio memories	chirp
 xastir	HamSat	gui	xastir	Xastir	APRS map and station client	xastir
 freedv	HamSat	gui	freedv	FreeDV	Digital voice for HF	freedv
+# ---- 15 // DEVICES
+flipper	Device	gui	qFlipper	qFlipper	Flipper Zero desktop app	flipper
+flipper-cli	Device	term	af-flipper cli	Flipper CLI	Flipper Zero serial CLI over USB	flipper
+ducky	Device	term	af-ducky --help	USB Rubber Ducky	Encode DuckyScript to inject.bin	ducky
