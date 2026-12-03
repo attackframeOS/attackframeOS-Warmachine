@@ -66,11 +66,25 @@ resolve_apt() {
 # sigint.txt lines are "<pkg> [<binary>]": skip the package when the base already has
 # that binary (DragonOS builds much of its SDR stack from source into /usr/local).
 resolve_sigint() {
-  local pkg bin have=() in=$WORK/sigint.in
+  local pkg bin sub m have=() in=$WORK/sigint.in
   : > "$in"
   while read -r pkg bin _; do
     pkg=${pkg%%#*}; [[ -z $pkg ]] && continue
     [[ $bin == \#* ]] && bin=
+    # SoapySDR plugin metapackages (soapysdr-module-*) pin the EXACT archive version of
+    # the underlying soapysdr0.8-module-* plugins. On the DragonOS base those plugins come
+    # from its PPA at newer dated versions, so the metapackages can't be satisfied and the
+    # whole batch aborts. Ask for the soapysdr0.8-module-* plugins directly (apt takes the
+    # newest, no exact pin); resolve_apt drops any that have no candidate.
+    if [[ $BASE == dragonos && $pkg == soapysdr-module-* ]]; then
+      sub=${pkg#soapysdr-module-}
+      if [[ $sub == all ]]; then
+        for m in rtlsdr hackrf bladerf uhd airspy airspyhf lms7 rfspace; do echo "soapysdr0.8-module-$m" >> "$in"; done
+      else
+        echo "soapysdr0.8-module-$sub" >> "$in"
+      fi
+      continue
+    fi
     if [[ -n $bin ]] && in_chroot sh -c 'command -v "$1"' _ "$bin" >/dev/null 2>&1 \
        && ! in_chroot dpkg -s "$pkg" >/dev/null 2>&1; then
       have+=("$pkg"); continue
