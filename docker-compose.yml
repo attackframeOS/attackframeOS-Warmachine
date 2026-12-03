@@ -18,6 +18,11 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
     environment:
       TOOLSET: ${TOOLSET:-core}
+      BASE: ${BASE:-dragonos}
+      SIGINT: ${SIGINT:-1}
+      DRAGONOS_ISO: ${DRAGONOS_ISO:-}
+      DRAGONOS_URL: ${DRAGONOS_URL:-}
+      DRAGONOS_SHA256: ${DRAGONOS_SHA256:-}
       UBUNTU_SUITE: ${UBUNTU_SUITE:-noble}
       UBUNTU_MIRROR: ${UBUNTU_MIRROR:-http://archive.ubuntu.com/ubuntu}
       KERNEL_PKG: ${KERNEL_PKG:-}

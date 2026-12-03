@@ -1,0 +1,158 @@
+#!/usr/bin/env bash
+# AttackFrame Warmachine — put the SDR / SIGINT / wardriving layer on a machine that is
+# already running DragonOS Noble (or Ubuntu 24.04), without rebuilding the ISO.
+#
+#   sudo ./scripts/install-sigint.sh                  # repos + packages + tools + icons + wallpapers
+#   sudo ./scripts/install-sigint.sh --assets-only    # just icons, wallpapers and launchers
+#   sudo ./scripts/install-sigint.sh --no-packages    # tools + artwork, no apt changes
+#   sudo ./scripts/install-sigint.sh --wallpaper af-sig-waterfall   # also set the desktop wallpaper
+#
+# What it installs:
+#   apt   DragonOS Noble PPA + Kismet repo, packages/sigint.txt (skipping anything DragonOS
+#         already built from source)
+#   bin   af-wardrive, af-sdr, af-gps, attackframe-sigint-launchers  (/usr/local/bin)
+#   conf  Kismet site config (gpsd + WiGLE CSV logging), gpsd hotplug, RTL-SDR DVB blacklist
+#   art   AttackFrame-Neon / -Ghost icon themes incl. the SDR icons, the Warmachine wallpapers
+#   menu  launchers in folders 11 // SDR … 14 // HAM+SAT (GNOME) / Internet menu (LXQt)
+set -euo pipefail
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+OV=$HERE/profile/airootfs
+C=$'\e[38;2;0;240;255m'; M=$'\e[38;2;255;43;214m'; Y=$'\e[38;2;245;255;59m'; R=$'\e[0m'
+log()  { printf '%s[warmachine]%s %s\n' "$C" "$R" "$*"; }
+warn() { printf '%s[warmachine:warn]%s %s\n' "$Y" "$R" "$*" >&2; }
+die()  { printf '%s[warmachine:error]%s %s\n' "$M" "$R" "$*" >&2; exit 1; }
+
+((EUID == 0)) || exec sudo "$0" "$@"
+PKGS=1 TOOLS=1 WALL=""
+while (($#)); do
+  case $1 in
+    --assets-only) PKGS=0; TOOLS=0 ;;
+    --no-packages) PKGS=0 ;;
+    --wallpaper) WALL=${2:?wallpaper name, e.g. af-sig-warmachine}; shift ;;
+    -h|--help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) die "unknown option: $1" ;;
+  esac; shift
+done
+TARGET_USER=${SUDO_USER:-}
+# shellcheck disable=SC1091
+. /etc/os-release
+[[ ${VERSION_CODENAME:-} == noble || ${UBUNTU_CODENAME:-} == noble ]] || warn "this is meant for DragonOS Noble / Ubuntu 24.04 (found ${PRETTY_NAME:-unknown})"
+export DEBIAN_FRONTEND=noninteractive
+
+# ------------------------------------------------------------------ apt
+if ((PKGS)); then
+  log "adding the DragonOS Noble PPA and the Kismet repo"
+  apt-get install -y -qq curl gnupg ca-certificates >/dev/null
+  if curl -fsSL -m 60 https://alphafox02.github.io/noble_ppa/KEY.gpg | gpg --dearmor > /tmp/noble_ppa.gpg && [[ -s /tmp/noble_ppa.gpg ]]; then
+    install -m644 /tmp/noble_ppa.gpg /etc/apt/trusted.gpg.d/noble_ppa.gpg
+    echo 'deb [signed-by=/etc/apt/trusted.gpg.d/noble_ppa.gpg] https://alphafox02.github.io/noble_ppa ./' > /etc/apt/sources.list.d/noble_ppa.list
+  else warn "DragonOS PPA key download failed — PPA not added"; fi
+  if curl -fsSL -m 60 https://www.kismetwireless.net/repos/kismet-release.gpg.key | gpg --dearmor > /tmp/kismet.gpg && [[ -s /tmp/kismet.gpg ]]; then
+    install -m644 /tmp/kismet.gpg /usr/share/keyrings/kismet-archive-keyring.gpg
+    echo 'deb [signed-by=/usr/share/keyrings/kismet-archive-keyring.gpg] https://www.kismetwireless.net/repos/apt/release/noble noble main' > /etc/apt/sources.list.d/kismet.list
+  else warn "Kismet repo key download failed — Kismet repo not added"; fi
+  rm -f /tmp/noble_ppa.gpg /tmp/kismet.gpg
+  apt-get update -qq
+
+  printf '%s\n' 'kismet-capture-common kismet-capture-common/install-setuid boolean true' \
+                'kismet kismet/install-setuid boolean true' \
+                'wireshark-common wireshark-common/install-setuid boolean true' | debconf-set-selections
+  want=() skip=()
+  while read -r pkg bin _; do
+    pkg=${pkg%%#*}; [[ -z $pkg ]] && continue
+    [[ $bin == \#* ]] && bin=
+    if [[ -n $bin ]] && command -v "$bin" >/dev/null && ! dpkg -s "$pkg" >/dev/null 2>&1; then skip+=("$pkg"); continue; fi
+    pol=$(apt-cache policy "$pkg" 2>/dev/null || true)
+    if [[ $pol == *"Candidate: "* && $pol != *"Candidate: (none)"* ]]; then want+=("$pkg"); else warn "not available: $pkg"; fi
+  done < "$HERE/packages/sigint.txt"
+  ((${#skip[@]})) && log "already provided by the system (not installed from apt): ${skip[*]}"
+  log "installing ${#want[@]} packages"
+  if ! apt-get install -y "${want[@]}"; then
+    warn "batch install failed — trying one by one"
+    for p in "${want[@]}"; do apt-get install -y -qq "$p" >/dev/null 2>&1 || warn "could not install $p"; done
+  fi
+fi
+
+# ------------------------------------------------------------------ tools + config
+if ((TOOLS)); then
+  log "installing af-wardrive, af-sdr, af-gps"
+  for f in af-wardrive af-sdr af-gps af-tool-intro; do
+    [[ $f == af-tool-intro && -e /usr/local/bin/$f ]] && continue
+    install -Dm755 "$OV/usr/local/bin/$f" "/usr/local/bin/$f"
+  done
+  install -Dm644 "$OV/etc/kismet/kismet_site.conf" /etc/kismet/kismet_site.conf
+  install -Dm644 "$OV/etc/modprobe.d/attackframe-rtlsdr.conf" /etc/modprobe.d/attackframe-rtlsdr.conf
+  if [[ -f /etc/default/gpsd ]] && ! grep -q 'USBAUTO="true"' /etc/default/gpsd; then
+    cp -n /etc/default/gpsd /etc/default/gpsd.pre-warmachine
+    install -m644 "$OV/etc/default/gpsd" /etc/default/gpsd
+  elif [[ ! -f /etc/default/gpsd ]]; then
+    install -Dm644 "$OV/etc/default/gpsd" /etc/default/gpsd
+  fi
+  systemctl enable --now gpsd.socket >/dev/null 2>&1 || true
+  if [[ -n $TARGET_USER ]]; then
+    for g in plugdev dialout bluetooth wireshark kismet; do getent group "$g" >/dev/null && usermod -aG "$g" "$TARGET_USER"; done
+    log "$TARGET_USER added to plugdev/dialout/bluetooth/wireshark/kismet (log out and back in)"
+  fi
+fi
+
+# ------------------------------------------------------------------ icons
+log "installing the AttackFrame icon themes (with the SDR / wardriving icons)"
+[[ -f $HERE/assets/icon-themes/AttackFrame-Neon/scalable/apps/af-sig-gqrx.svg ]] || {
+  python3 "$HERE/scripts/gen-icon-themes.py" >/dev/null && python3 "$HERE/scripts/gen-sigint-icons.py" >/dev/null; }
+for t in AttackFrame-Neon AttackFrame-Ghost; do
+  rm -rf "/usr/share/icons/$t"; cp -r "$HERE/assets/icon-themes/$t" /usr/share/icons/
+  gtk-update-icon-cache -qf "/usr/share/icons/$t" 2>/dev/null || true
+done
+install -Dm644 -t /usr/share/icons/hicolor/scalable/apps "$HERE"/assets/icons/*.svg
+gtk-update-icon-cache -qf /usr/share/icons/hicolor 2>/dev/null || true
+
+# ------------------------------------------------------------------ wallpapers
+log "installing the Warmachine wallpapers"
+bg=/usr/share/backgrounds/attackframe
+mkdir -p "$bg" /usr/share/gnome-background-properties
+xml=/usr/share/gnome-background-properties/attackframe-warmachine.xml
+{
+  echo '<?xml version="1.0" encoding="UTF-8"?>'
+  echo '<!DOCTYPE wallpapers SYSTEM "gnome-wp-list.dtd">'
+  echo '<wallpapers>'
+  while IFS=$'\t' read -r slug name; do
+    [[ $slug == af-sig-* ]] || continue
+    if [[ -f $HERE/assets/wallpapers/png/$slug.png ]]; then install -m644 "$HERE/assets/wallpapers/png/$slug.png" "$bg/$slug.png"
+    elif command -v rsvg-convert >/dev/null; then rsvg-convert -w 3840 -h 2160 "$HERE/assets/wallpapers/$slug.svg" -o "$bg/$slug.png"
+    else warn "no PNG for $slug and rsvg-convert missing"; continue; fi
+    printf '  <wallpaper deleted="false"><name>Warmachine %s</name><filename>%s</filename><filename-dark>%s</filename-dark><options>zoom</options><shade_type>solid</shade_type><pcolor>#05070d</pcolor><scolor>#05070d</scolor></wallpaper>\n' \
+      "$name" "$bg/$slug.png" "$bg/$slug.png"
+  done < "$HERE/assets/wallpapers/names.tsv"
+  echo '</wallpapers>'
+} > "$xml"
+# LXQt (DragonOS's desktop) picks wallpapers from a folder
+ln -sfn "$bg" /usr/share/lxqt/wallpapers/attackframe 2>/dev/null || true
+
+# ------------------------------------------------------------------ launchers
+log "writing app launchers"
+install -Dm644 "$OV/usr/share/attackframe/sigint.tsv" /usr/share/attackframe/sigint.tsv
+install -Dm755 "$OV/usr/local/bin/attackframe-sigint-launchers" /usr/local/bin/attackframe-sigint-launchers
+/usr/local/bin/attackframe-sigint-launchers
+
+# ------------------------------------------------------------------ per-user look
+if [[ -n $TARGET_USER ]]; then
+  uid=$(id -u "$TARGET_USER")
+  as_user() { sudo -u "$TARGET_USER" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" DISPLAY="${DISPLAY:-:0}" "$@"; }
+  as_user gsettings set org.gnome.desktop.interface icon-theme AttackFrame-Neon 2>/dev/null || true
+  if [[ -d /home/$TARGET_USER/.config/lxqt ]]; then
+    cfg=/home/$TARGET_USER/.config/lxqt/lxqt.conf
+    if grep -q '^icon_theme=' "$cfg" 2>/dev/null; then sed -i 's/^icon_theme=.*/icon_theme=AttackFrame-Neon/' "$cfg"
+    else as_user mkdir -p "${cfg%/*}"; printf '[General]\nicon_theme=AttackFrame-Neon\n' | as_user tee -a "$cfg" >/dev/null; fi
+  fi
+  if [[ -n $WALL ]]; then
+    [[ -f $bg/$WALL.png ]] || die "no wallpaper $WALL (see $bg)"
+    as_user gsettings set org.gnome.desktop.background picture-uri "file://$bg/$WALL.png" 2>/dev/null || true
+    as_user gsettings set org.gnome.desktop.background picture-uri-dark "file://$bg/$WALL.png" 2>/dev/null || true
+    as_user pcmanfm-qt --set-wallpaper "$bg/$WALL.png" --wallpaper-mode=zoom 2>/dev/null || true
+  fi
+fi
+
+printf '\n%s◢ WARMACHINE SIGINT layer installed%s\n' "$M" "$R"
+printf '  af-sdr        check radios + fix the RTL-SDR driver\n'
+printf '  af-gps        GPS status\n'
+printf '  af-wardrive   Kismet + GPS sessions, WiGLE/KML export\n'

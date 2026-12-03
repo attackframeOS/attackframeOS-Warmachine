@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# af-gps — get a USB GPS talking to gpsd, for Kismet and the wardrive tools.
+#
+#   af-gps                 set up gpsd if needed, then live view (cgps)
+#   af-gps setup [dev]     point gpsd at a device (default: first /dev/serial/by-id, ttyACM*, ttyUSB*)
+#   af-gps fix             one line: mode, lat, lon, alt, satellites (exit 1 without a 2D/3D fix)
+#   af-gps wait [secs]     block until there is a fix (default 120 s)
+set -uo pipefail
+C=$'\e[38;2;0;240;255m'; Y=$'\e[38;2;245;255;59m'; R=$'\e[0m'
+SUDO=; ((EUID)) && SUDO=sudo
+say()  { printf '%s>>%s %s\n' "$C" "$R" "$*" >&2; }
+warn() { printf '%s!!%s %s\n' "$Y" "$R" "$*" >&2; }
+have() { command -v "$1" >/dev/null 2>&1; }
+
+find_dev() {
+  local d
+  for d in /dev/serial/by-id/* /dev/ttyACM* /dev/ttyUSB*; do
+    [[ -e $d ]] && { readlink -f "$d"; return 0; }
+  done
+  return 1
+}
+
+reporting() { timeout "${1:-5}" gpspipe -w -n 12 2>/dev/null | grep -q '"class":"TPV"'; }
+
+setup() {
+  local dev=${1:-}
+  [[ -n $dev ]] || dev=$(find_dev) || { warn "no serial GPS found (/dev/ttyACM*, /dev/ttyUSB*) — plug it in"; return 1; }
+  say "gpsd -> $dev"
+  $SUDO tee /etc/default/gpsd >/dev/null <<EOF
+# written by af-gps
+START_DAEMON="true"
+USBAUTO="true"
+DEVICES="$dev"
+GPSD_OPTIONS="-n -b"
+EOF
+  $SUDO systemctl enable --now gpsd.socket >/dev/null 2>&1 || true
+  $SUDO systemctl restart gpsd.service 2>/dev/null || $SUDO gpsd -n -b "$dev"
+  sleep 2
+  reporting 6 && say "gpsd is reporting" || warn "gpsd started but no reports yet (cold start can take a few minutes outdoors)"
+}
+
+fix() {
+  local tpv sky
+  tpv=$(timeout 6 gpspipe -w -n 12 2>/dev/null | grep '"class":"TPV"' | tail -1)
+  sky=$(timeout 6 gpspipe -w -n 12 2>/dev/null | grep '"class":"SKY"' | tail -1)
+  python3 - "$tpv" "$sky" <<'PY'
+import json, sys
+try: t = json.loads(sys.argv[1] or "{}")
+except ValueError: t = {}
+try: s = json.loads(sys.argv[2] or "{}")
+except ValueError: s = {}
+mode = {0: "NO DATA", 1: "NO FIX", 2: "2D FIX", 3: "3D FIX"}.get(t.get("mode", 0), "?")
+used = sum(1 for x in s.get("satellites", []) if x.get("used"))
+print(f"{mode}  lat {t.get('lat', 0):.6f}  lon {t.get('lon', 0):.6f}  alt {t.get('altMSL', t.get('alt', 0)) or 0:.0f} m"
+      f"  speed {(t.get('speed') or 0) * 3.6:.0f} km/h  sats {used}/{len(s.get('satellites', []))}")
+sys.exit(0 if t.get("mode", 0) >= 2 else 1)
+PY
+}
+
+wait_fix() {
+  local end=$((SECONDS + ${1:-120}))
+  say "waiting for a GPS fix (${1:-120} s)…"
+  while ((SECONDS < end)); do fix >/dev/null 2>&1 && { fix; return 0; }; sleep 3; done
+  warn "no fix yet — go outside / near a window"; return 1
+}
+
+[[ ${1:-} == @(-h|--help|help) ]] || have gpspipe || { warn "gpsd-clients is not installed: sudo apt install gpsd gpsd-clients"; exit 1; }
+
+case ${1:-} in
+  setup) shift; setup "$@" ;;
+  fix)   fix ;;
+  wait)  shift; wait_fix "${1:-120}" ;;
+  -h|--help|help) sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//' ;;
+  "")
+    reporting 4 || setup || exit 1
+    if [[ -t 1 ]] && have cgps; then exec cgps -s; else fix; fi ;;
+  *) echo "usage: af-gps [setup [dev]|fix|wait [secs]]" >&2; exit 2 ;;
+esac

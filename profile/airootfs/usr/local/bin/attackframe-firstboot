@@ -38,6 +38,7 @@ fi
 
 # ---- tool launchers + icon cache + dconf ---------------------------------
 /usr/local/bin/attackframe-launchers || true
+[[ -x /usr/local/bin/attackframe-sigint-launchers ]] && /usr/local/bin/attackframe-sigint-launchers
 for d in /usr/share/icons/hicolor /usr/share/icons/AttackFrame-*; do gtk-update-icon-cache -qf "$d" 2>/dev/null || true; done
 dconf update 2>/dev/null || true
 
@@ -47,6 +48,15 @@ if (( LIVE )); then
   if id ghost &>/dev/null; then
     usermod -s /usr/bin/zsh ghost
     getent group docker >/dev/null && usermod -aG docker ghost   # boxes without sudo prompts
+    # Warmachine: radios, serial GPS, packet capture and Kismet without sudo
+    for g in plugdev dialout bluetooth wireshark kismet; do
+      getent group "$g" >/dev/null && usermod -aG "$g" ghost
+    done
+    # DragonOS ships LXQt too: log the operator into GNOME (the AttackFrame desktop)
+    if [[ -f /usr/share/wayland-sessions/gnome.desktop || -f /usr/share/xsessions/gnome.desktop ]]; then
+      mkdir -p /var/lib/AccountsService/users
+      printf '[User]\nSession=gnome\nXSession=gnome\nSystemAccount=false\n' > /var/lib/AccountsService/users/ghost
+    fi
     [[ -f /home/ghost/.zshrc ]] || { cp -rT "$AFS/skel" /home/ghost; chown -R ghost: /home/ghost; }
   fi
 else

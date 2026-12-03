@@ -1,0 +1,230 @@
+#!/usr/bin/env bash
+# af-wardrive — Kismet + GPS wardriving sessions for AttackFrame Warmachine.
+#
+#   af-wardrive menu                         interactive menu (the app-grid launcher)
+#   af-wardrive start [opts]                 start a session in ~/wardrive/<date>[-name]
+#       -i, --iface wlan1[,wlan2]            Wi-Fi radios (default: every monitor-capable
+#                                            interface except the one carrying your uplink)
+#       -b, --bt          add Bluetooth (hci0)      -u, --ubertooth   add an Ubertooth One
+#       -r, --rtl433      add rtl_433 ISM sensors   -a, --adsb        add ADS-B (rtladsb)
+#       -n, --name NAME   label for the session     --no-gps          don't wait for GPS
+#   af-wardrive stop                         stop Kismet and export the session
+#   af-wardrive status                       session, device count and GPS fix
+#   af-wardrive export [dir|all] [--upload]  WiGLE CSV (.csv.gz), KML and pcapng per log;
+#                                            --upload sends the CSVs to your WiGLE account
+#                                            (needs WIGLE_API_NAME and WIGLE_API_TOKEN)
+#   af-wardrive ui                           open the Kismet web UI (starts Kismet if needed)
+#   af-wardrive list                         past sessions
+#
+# Only collect from networks and areas you are permitted to survey.
+set -uo pipefail
+C=$'\e[38;2;0;240;255m'; M=$'\e[38;2;255;43;214m'; Y=$'\e[38;2;245;255;59m'; G=$'\e[38;2;0;255;179m'
+D=$'\e[38;2;90;110;140m'; R=$'\e[0m'
+SUDO=; ((EUID)) && SUDO=sudo
+ME=$(id -un)
+BASE=${AF_WARDRIVE_DIR:-$HOME/wardrive}
+CFG=${XDG_CONFIG_HOME:-$HOME/.config}/attackframe
+STATE=$CFG/wardrive.state
+WEB=$CFG/kismet-web.txt
+PORT=2501
+say()  { printf '%s>>%s %s\n' "$C" "$R" "$*" >&2; }
+warn() { printf '%s!!%s %s\n' "$Y" "$R" "$*" >&2; }
+die()  { printf '%s!!%s %s\n' "$M" "$R" "$*" >&2; exit 1; }
+have() { command -v "$1" >/dev/null 2>&1; }
+mkdir -p "$BASE" "$CFG"
+
+# shellcheck disable=SC1090
+running() { [[ -f $STATE ]] && . "$STATE" && [[ -n ${PID:-} && -d /proc/$PID ]]; }
+
+uplink_iface() { ip route show default 2>/dev/null | awk '{for(i=1;i<NF;i++) if($i=="dev"){print $(i+1); exit}}'; }
+
+wifi_ifaces() {   # monitor-capable interfaces, uplink excluded
+  local up dev phy
+  up=$(uplink_iface)
+  while read -r dev phy; do
+    [[ $dev == "$up" ]] && continue
+    iw phy "$phy" info 2>/dev/null | sed -n '/Supported interface modes/,/^\s*[A-Z]/p' | grep -q '\* monitor' && echo "$dev"
+  done < <(iw dev 2>/dev/null | awk '/^phy#/{p="phy"substr($1,5)} /Interface/{print $2, p}')
+}
+
+# Kismet asks for a login on first use: pre-seed one so the web UI and `status` work
+web_creds() {
+  local user=attackframe pass
+  if [[ -s $WEB ]]; then pass=$(sed -n 's/^password=//p' "$WEB")
+  else
+    pass=$(head -c 18 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 16)
+    printf 'url=http://localhost:%s\nuser=%s\npassword=%s\n' "$PORT" "$user" "$pass" > "$WEB"; chmod 600 "$WEB"
+  fi
+  $SUDO mkdir -p /root/.kismet
+  printf 'httpd_username=%s\nhttpd_password=%s\n' "$user" "$pass" | $SUDO tee /root/.kismet/kismet_httpd.conf >/dev/null
+  $SUDO chmod 600 /root/.kismet/kismet_httpd.conf
+}
+
+start() {
+  running && die "a session is already running ($DIR) — af-wardrive stop"
+  have kismet || die "Kismet is not installed"
+  local ifaces="" bt=0 uber=0 rtl=0 adsb=0 name="" gps=1
+  while (($#)); do
+    case $1 in
+      -i|--iface) ifaces=${2//,/ }; shift ;;
+      -b|--bt) bt=1 ;; -u|--ubertooth) uber=1 ;; -r|--rtl433) rtl=1 ;; -a|--adsb) adsb=1 ;;
+      -n|--name) name=${2//[^A-Za-z0-9_.-]/_}; shift ;;
+      --no-gps) gps=0 ;;
+      *) die "unknown option: $1" ;;
+    esac; shift
+  done
+  [[ -n $ifaces ]] || ifaces=$(wifi_ifaces | xargs)
+  local src=() i
+  for i in $ifaces; do src+=(-c "$i"); done
+  ((bt)) && src+=(-c hci0)
+  ((uber)) && src+=(-c ubertooth)
+  ((rtl)) && src+=(-c rtl433-0)
+  ((adsb)) && src+=(-c rtladsb-0)
+  ((${#src[@]})) || die "no capture sources: plug in a monitor-mode Wi-Fi adapter (af-sdr shows them) or pass -b/-r/-a"
+
+  if ((gps)); then
+    af-gps fix >/dev/null 2>&1 || { af-gps setup >/dev/null 2>&1 || true; af-gps wait 45 || warn "starting without a fix: positions fill in once GPS locks"; }
+  fi
+
+  DIR=$BASE/$(date +%Y%m%d-%H%M%S)${name:+-$name}
+  mkdir -p "$DIR"
+  [[ -n $SUDO ]] && { sudo -v || die "sudo is needed to put radios into monitor mode"; }
+  web_creds
+  local override=()
+  [[ -f /etc/kismet/kismet_wardrive.conf ]] && override=(--override wardrive)
+  say "Kismet sources: ${src[*]//-c /}"
+  say "logs -> $DIR"
+  # shellcheck disable=SC2024
+  $SUDO kismet --no-ncurses "${override[@]}" "${src[@]}" --log-prefix "$DIR" --log-title "wardrive${name:+-$name}" \
+    > "$DIR/kismet.out" 2>&1 &
+  local pid=$!
+  sleep 6
+  if ! $SUDO kill -0 "$pid" 2>/dev/null; then tail -20 "$DIR/kismet.out" >&2; die "Kismet exited — see $DIR/kismet.out"; fi
+  # the sudo wrapper's child is kismet itself
+  PID=$(pgrep -n -x kismet || echo "$pid")
+  printf 'PID=%s\nDIR=%q\nSTARTED=%s\n' "$PID" "$DIR" "$(date +%s)" > "$STATE"
+  printf '\n%s◢ WARDRIVE LIVE%s  %s\n' "$M" "$R" "$DIR"
+  printf '  web UI   %shttp://localhost:%s%s  (%s / %s)\n' "$C" "$PORT" "$R" "$(sed -n 's/^user=//p' "$WEB")" "$(sed -n 's/^password=//p' "$WEB")"
+  printf '  stop     %saf-wardrive stop%s  (exports WiGLE CSV + KML)\n\n' "$Y" "$R"
+}
+
+stop() {
+  running || { warn "no session running"; rm -f "$STATE"; return 0; }
+  say "stopping Kismet (pid $PID)"
+  $SUDO kill -TERM "$PID" 2>/dev/null
+  local n=0
+  while [[ -d /proc/$PID ]] && ((n++ < 30)); do sleep 1; done
+  [[ -d /proc/$PID ]] && $SUDO kill -KILL "$PID"
+  $SUDO chown -R "$ME:" "$DIR" 2>/dev/null
+  rm -f "$STATE"
+  export_dir "$DIR"
+}
+
+api() { curl -fsS -m 4 -u "$(sed -n 's/^user=//p' "$WEB"):$(sed -n 's/^password=//p' "$WEB")" "http://localhost:$PORT$1"; }
+
+status() {
+  if running; then
+    local up=$(( $(date +%s) - STARTED ))
+    printf '%s◢ LIVE%s  %s  %s%02d:%02d:%02d%s\n' "$M" "$R" "$DIR" "$C" $((up / 3600)) $((up % 3600 / 60)) $((up % 60)) "$R"
+    api /system/status.json 2>/dev/null | python3 -c '
+import json, sys
+s = json.load(sys.stdin)
+print(f"  devices  {s.get(\"kismet.system.devices.count\", \"?\")}   memory {s.get(\"kismet.system.memory.rss\", 0) // 1024} MB")' \
+      || warn "web API not answering yet"
+    api /datasource/all_sources.json 2>/dev/null | python3 -c '
+import json, sys
+for d in json.load(sys.stdin):
+    print(f"  source   {d.get(\"kismet.datasource.name\")}  {d.get(\"kismet.datasource.type_driver\", {}).get(\"kismet.datasource.driver.type\", \"\")}  "
+          f"{\"running\" if d.get(\"kismet.datasource.running\") else \"DOWN\"}  packets {d.get(\"kismet.datasource.num_packets\", 0)}")' 2>/dev/null
+  else
+    printf '%s◢ idle%s\n' "$D" "$R"
+  fi
+  printf '  gps      %s\n' "$(af-gps fix 2>/dev/null || echo 'no fix')"
+}
+
+export_dir() {   # export_dir <session dir> [--upload]
+  local dir=$1 upload=${2:-} db base n=0
+  shopt -s nullglob
+  for db in "$dir"/*.kismet; do
+    base=${db%.kismet}
+    say "exporting ${db##*/}"
+    if have kismetdb_to_wiglecsv; then
+      kismetdb_to_wiglecsv --in "$db" --out "$base.wigle.csv" --force >/dev/null 2>&1 \
+        && gzip -kf "$base.wigle.csv" && printf '  %sWiGLE%s  %s.wigle.csv.gz\n' "$G" "$R" "$base"
+    fi
+    have kismetdb_to_kml && kismetdb_to_kml --in "$db" --out "$base.kml" --force >/dev/null 2>&1 \
+      && printf '  %sKML%s    %s.kml\n' "$G" "$R" "$base"
+    have kismetdb_to_pcap && kismetdb_to_pcap --in "$db" --out "$base.pcapng" --force >/dev/null 2>&1 \
+      && [[ -s $base.pcapng ]] && printf '  %spcap%s   %s.pcapng\n' "$G" "$R" "$base"
+    n=$((n + 1))
+  done
+  for db in "$dir"/*.wiglecsv; do gzip -kf "$db"; printf '  %sWiGLE%s  %s.gz\n' "$G" "$R" "$db"; done
+  ((n)) || { warn "no .kismet logs in $dir"; return 1; }
+  [[ $upload == --upload ]] && upload_dir "$dir"
+  return 0
+}
+
+upload_dir() {
+  [[ -n ${WIGLE_API_NAME:-} && -n ${WIGLE_API_TOKEN:-} ]] || { warn "set WIGLE_API_NAME and WIGLE_API_TOKEN (wigle.net > Account > API token)"; return 1; }
+  local f
+  for f in "$1"/*.wigle.csv.gz "$1"/*.wiglecsv.gz; do
+    [[ -f $f ]] || continue
+    say "uploading ${f##*/} to WiGLE"
+    curl -fsS -u "$WIGLE_API_NAME:$WIGLE_API_TOKEN" -F "file=@$f" -F donate=false \
+      https://api.wigle.net/api/v2/file/upload && echo
+  done
+}
+
+export_cmd() {
+  local target=${1:-} up=""
+  [[ $target == --upload ]] && { up=--upload; target=${2:-}; }
+  [[ ${2:-} == --upload ]] && up=--upload
+  if [[ $target == all ]]; then local d; for d in "$BASE"/*/; do export_dir "${d%/}" $up; done; return; fi
+  [[ -n $target ]] || target=$(ls -1d "$BASE"/*/ 2>/dev/null | tail -1)
+  [[ -n $target ]] || die "no sessions in $BASE"
+  export_dir "${target%/}" $up
+}
+
+ui() {
+  if ! running; then
+    if [[ -t 0 ]]; then
+      read -rp "Kismet isn't running. Start a wardrive session now? [Y/n] " a
+      [[ ${a,,} == n* ]] && exit 0
+    fi
+    start
+  fi
+  printf 'Kismet login: %s / %s\n' "$(sed -n 's/^user=//p' "$WEB")" "$(sed -n 's/^password=//p' "$WEB")"
+  xdg-open "http://localhost:$PORT" >/dev/null 2>&1 &
+}
+
+list() {
+  local d
+  for d in "$BASE"/*/; do
+    [[ -d $d ]] || continue
+    printf '%s%-40s%s %s logs  %s\n' "$C" "$(basename "$d")" "$R" "$(ls "$d"/*.kismet 2>/dev/null | wc -l)" "$(du -sh "$d" | cut -f1)"
+  done
+}
+
+menu() {
+  printf '%s\n' "${M}◢ WARMACHINE // WARDRIVE${R}"
+  status
+  echo
+  PS3="${C}wardrive>${R} "
+  select _ in "start (Wi-Fi)" "start (Wi-Fi + Bluetooth + rtl_433)" "stop + export" "status" "web UI" "export latest" "GPS" "sessions" "quit"; do
+    case $REPLY in
+      1) start ;; 2) start -b -r ;; 3) stop ;; 4) status ;; 5) ui ;; 6) export_cmd ;; 7) af-gps ;; 8) list ;; *) break ;;
+    esac
+  done
+}
+
+case ${1:-menu} in
+  start)  shift; start "$@" ;;
+  stop)   stop ;;
+  status) status ;;
+  export) shift; export_cmd "$@" ;;
+  ui)     ui ;;
+  list)   list ;;
+  menu)   menu ;;
+  -h|--help|help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *) echo "usage: af-wardrive [menu|start|stop|status|export|ui|list]  (--help)" >&2; exit 2 ;;
+esac

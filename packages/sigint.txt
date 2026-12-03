@@ -1,0 +1,87 @@
+# AttackFrame Warmachine — SDR / SIGINT / wardriving packages for the HOST
+# (installed natively, not in the Kali/BlackArch boxes: radios need USB + low latency).
+#
+# Format:  <apt package>  [<binary>]
+#   When <binary> is given and the base image already has it on the PATH (DragonOS builds
+#   a lot from source into /usr/local), the package is skipped so nothing gets shadowed.
+# Sources: Ubuntu noble, the DragonOS Noble PPA (alphafox02.github.io/noble_ppa) and the
+# Kismet repo. Names that don't exist are skipped with a warning.
+
+# ---- SDR drivers + frameworks -------------------------------------------------
+rtl-sdr                 rtl_test
+hackrf                  hackrf_info
+airspy                  airspy_info
+airspyhf                airspyhf_info
+bladerf                 bladeRF-cli
+limesuite               LimeUtil
+uhd-host                uhd_find_devices
+soapysdr-tools          SoapySDRUtil
+soapysdr-module-all
+gnuradio                gnuradio-companion
+gr-osmosdr
+gr-fosphor
+gr-iqbal
+gr-limesdr
+# ---- receivers + analysis ----------------------------------------------------
+gqrx-sdr                gqrx
+sdrpp                   sdrpp
+sdrangel                sdrangel
+cubicsdr                CubicSDR
+inspectrum              inspectrum
+SDRconnect              SDRconnect
+SDRReceiver             SDRReceiver
+# ---- wardriving --------------------------------------------------------------
+kismet                  kismet
+kismet-logtools         kismetdb_to_wiglecsv
+kismet-capture-linux-wifi
+kismet-capture-linux-bluetooth
+kismet-capture-sdr-rtl433
+kismet-capture-rtl433
+kismet-capture-sdr-rtladsb
+kismet-capture-rtladsb
+kismet-capture-ubertooth-one
+gpsd                    gpsd
+gpsd-clients            cgps
+gpsd-tools
+gpsbabel                gpsbabel
+gpsprune                gpsprune
+viking                  viking
+aircrack-ng             airodump-ng
+hcxdumptool             hcxdumptool
+hcxtools                hcxpcapngtool
+iw
+wavemon                 wavemon
+horst                   horst
+macchanger              macchanger
+ubertooth               ubertooth-util
+bluez
+bluez-tools
+btscanner               btscanner
+wireshark               wireshark
+tshark                  tshark
+# ---- SIGINT decoders -----------------------------------------------------------
+rtl-433                 rtl_433
+dump1090-mutability     dump1090-mutability
+multimon-ng             multimon-ng
+direwolf                direwolf
+gr-gsm                  grgsm_livemon
+gr-air-modes
+gr-rds
+falcon-lte              FalconGUI
+dsdcc
+welle.io                welle-io
+gnss-sdr                gnss-sdr
+# ---- ham + satellite -----------------------------------------------------------
+gpredict                gpredict
+gr-satellites
+wsjtx                   wsjtx
+jtdx                    jtdx
+js8call                 js8call
+fldigi                  fldigi
+qsstv                   qsstv
+qlog                    qlog
+chirp                   chirp
+xastir                  xastir
+freedv                  freedv
+libhamlib-utils         rigctl
+sox                     sox

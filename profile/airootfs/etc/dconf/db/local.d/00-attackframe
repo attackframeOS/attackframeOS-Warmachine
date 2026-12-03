@@ -13,13 +13,13 @@ enable-hot-corners=false
 show-battery-percentage=true
 
 [org/gnome/desktop/background]
-picture-uri='file:///usr/share/backgrounds/attackframe/attackframe-grid.png'
-picture-uri-dark='file:///usr/share/backgrounds/attackframe/attackframe-grid.png'
+picture-uri='file:///usr/share/backgrounds/attackframe/af-sig-warmachine.png'
+picture-uri-dark='file:///usr/share/backgrounds/attackframe/af-sig-warmachine.png'
 picture-options='zoom'
 primary-color='#05070d'
 
 [org/gnome/desktop/screensaver]
-picture-uri='file:///usr/share/backgrounds/attackframe/attackframe-grid.png'
+picture-uri='file:///usr/share/backgrounds/attackframe/af-sig-warmachine.png'
 primary-color='#05070d'
 
 [org/gnome/desktop/session]
@@ -39,13 +39,13 @@ tap-to-click=true
 
 [org/gnome/shell]
 enabled-extensions=['user-theme@gnome-shell-extensions.gcampax.github.com', 'appindicatorsupport@rgcjonas.gmail.com', 'ubuntu-appindicators@ubuntu.com', 'attackframe-hud@attackframe']
-favorite-apps=['org.gnome.Terminal.desktop', 'attackframe-arsenal.desktop', 'firefox.desktop', 'af-burpsuite.desktop', 'af-wireshark.desktop', 'af-ghidra.desktop', 'org.gnome.Nautilus.desktop']
+favorite-apps=['org.gnome.Terminal.desktop', 'attackframe-arsenal.desktop', 'firefox.desktop', 'afsig-wardrive.desktop', 'afsig-sdrpp.desktop', 'afsig-gqrx.desktop', 'afsig-kismet-ui.desktop', 'af-wireshark.desktop', 'afsig-sdr-doctor.desktop', 'org.gnome.Nautilus.desktop']
 
 [org/gnome/shell/extensions/user-theme]
 name='AttackFrame'
 
 [org/gnome/desktop/app-folders]
-folder-children=['af-recon', 'af-web', 'af-exploit', 'af-crack', 'af-wireless', 'af-sniff', 'af-ad', 'af-reverse', 'af-forensics', 'af-pivot']
+folder-children=['af-recon', 'af-web', 'af-exploit', 'af-crack', 'af-wireless', 'af-sniff', 'af-ad', 'af-reverse', 'af-forensics', 'af-pivot', 'af-sdr', 'af-wardrive', 'af-sigint', 'af-hamsat']
 
 [org/gnome/desktop/app-folders/folders/af-recon]
 name='01 // RECON'
@@ -95,6 +95,26 @@ translate=false
 [org/gnome/desktop/app-folders/folders/af-pivot]
 name='10 // PIVOT+C2'
 categories=['X-AttackFrame-Pivot']
+translate=false
+
+[org/gnome/desktop/app-folders/folders/af-sdr]
+name='11 // SDR'
+categories=['X-AttackFrame-SDR']
+translate=false
+
+[org/gnome/desktop/app-folders/folders/af-wardrive]
+name='12 // WARDRIVE'
+categories=['X-AttackFrame-Wardrive']
+translate=false
+
+[org/gnome/desktop/app-folders/folders/af-sigint]
+name='13 // SIGINT'
+categories=['X-AttackFrame-SIGINT']
+translate=false
+
+[org/gnome/desktop/app-folders/folders/af-hamsat]
+name='14 // HAM+SAT'
+categories=['X-AttackFrame-HamSat']
 translate=false
 
 [org/gnome/terminal/legacy]

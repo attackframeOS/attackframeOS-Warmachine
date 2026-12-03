@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Runs inside the ubuntu:<suite> container started by build.sh.
 #
-#   1. debootstrap an Ubuntu root filesystem and install GNOME + casper (live boot)
+#   1. root filesystem: BASE=dragonos (default) unpacks the DragonOS Noble live ISO's
+#      squashfs; BASE=ubuntu debootstraps plain Ubuntu. Then GNOME + casper (live boot)
+#      and, with SIGINT=1, the Warmachine SDR / SIGINT / wardriving layer
 #   2. overlay the AttackFrame files (profile/airootfs) and branding
 #   3. build the Kali and BlackArch layer images on the host's Docker daemon
 #      (socket mounted by docker-compose.yml) and save them into the rootfs
@@ -15,6 +17,13 @@ ISO=$WORK/iso
 SUITE=${UBUNTU_SUITE:-noble}
 MIRROR=${UBUNTU_MIRROR:-http://archive.ubuntu.com/ubuntu}
 TOOLSET=${TOOLSET:-core}
+BASE=${BASE:-dragonos}
+SIGINT=${SIGINT:-1}
+DRAGONOS_URL=${DRAGONOS_URL:-https://sourceforge.net/projects/dragonos-focal/files/DragonOS_Noble_R9.iso/download}
+DRAGONOS_ISO=${DRAGONOS_ISO:-}
+DRAGONOS_SHA256=${DRAGONOS_SHA256:-}
+[[ $BASE == dragonos || $BASE == ubuntu ]] || { echo "BASE must be dragonos|ubuntu" >&2; exit 1; }
+[[ $BASE == dragonos && $SUITE != noble ]] && { echo "BASE=dragonos is Ubuntu 24.04: use UBUNTU_SUITE=noble" >&2; exit 1; }
 IMGDIR=$ROOT/usr/share/attackframe/images
 export DEBIAN_FRONTEND=noninteractive
 
@@ -54,12 +63,106 @@ resolve_apt() {
   printf '%s\n' "${found[@]}" | sort -u
 }
 
+# sigint.txt lines are "<pkg> [<binary>]": skip the package when the base already has
+# that binary (DragonOS builds much of its SDR stack from source into /usr/local).
+resolve_sigint() {
+  local pkg bin have=() in=$WORK/sigint.in
+  : > "$in"
+  while read -r pkg bin _; do
+    pkg=${pkg%%#*}; [[ -z $pkg ]] && continue
+    [[ $bin == \#* ]] && bin=
+    if [[ -n $bin ]] && in_chroot sh -c 'command -v "$1"' _ "$bin" >/dev/null 2>&1 \
+       && ! in_chroot dpkg -s "$pkg" >/dev/null 2>&1; then
+      have+=("$pkg"); continue
+    fi
+    echo "$pkg" >> "$in"
+  done < "$1"
+  ((${#have[@]})) && log "already in the base (built from source), not installed from apt: ${have[*]}"
+  resolve_apt "$in"
+}
+
+# DragonOS Noble ISO -> $ROOT (download + checksum + unsquash)
+dragonos_rootfs() {
+  local cache=$AF/.cache/dragonos iso name sums want got sq layers=()
+  mkdir -p "$cache"
+  if [[ -n $DRAGONOS_ISO ]]; then
+    iso=$DRAGONOS_ISO; [[ $iso == /* ]] || iso=$AF/$iso
+    [[ -f $iso ]] || die "DRAGONOS_ISO=$DRAGONOS_ISO not found (put it inside the repo, e.g. .cache/dragonos/)"
+  else
+    name=$(basename "${DRAGONOS_URL%/download}")
+    iso=$cache/$name
+    if [[ ! -s $iso ]]; then
+      log "Downloading $name (~4 GB, resumable — cached in .cache/dragonos/)"
+      curl -fL --retry 5 --retry-delay 5 -C - -o "$iso.part" "$DRAGONOS_URL" || die "DragonOS download failed: $DRAGONOS_URL"
+      mv "$iso.part" "$iso"
+    fi
+  fi
+  want=${DRAGONOS_SHA256:-}
+  if [[ -z $want && -z $DRAGONOS_ISO ]]; then
+    sums=$cache/$(basename "$iso").sha256
+    [[ -s $sums ]] || curl -fsSL --retry 3 -o "$sums" "${DRAGONOS_URL%/download}.sha256/download" || rm -f "$sums"
+    [[ -s $sums ]] && want=$(grep -oiE '[0-9a-f]{64}' "$sums" | head -1)
+  fi
+  if [[ -n $want ]]; then
+    log "Verifying $(basename "$iso") (sha256)"
+    got=$(sha256sum "$iso" | cut -d' ' -f1)
+    [[ ${got,,} == "${want,,}" ]] || die "checksum mismatch for $(basename "$iso"): got $got, want $want (delete it to re-download)"
+  else
+    warn "no published checksum for $(basename "$iso") — set DRAGONOS_SHA256 to verify it"
+  fi
+
+  mapfile -t sq < <(xorriso -indev "$iso" -find /casper -name '*.squashfs' 2>/dev/null | tr -d "'" | sed 's#^/##' | sort)
+  ((${#sq[@]})) || die "no casper squashfs in $(basename "$iso") — is it a DragonOS live ISO?"
+  if printf '%s\n' "${sq[@]}" | grep -qx 'casper/filesystem.squashfs'; then
+    layers=(casper/filesystem.squashfs)
+  else
+    # Ubuntu 24.04-style layered image: base layer + the non-live, non-language layers on top
+    mapfile -t layers < <(printf '%s\n' "${sq[@]}" | grep -vE '\.live|\.[a-z]{2}(_[A-Z]{2})?\.squashfs$|\.no-languages' \
+      | awk -F. '{print NF "\t" $0}' | sort -n | cut -f2)
+  fi
+  log "DragonOS layers: ${layers[*]}"
+  local l
+  for l in "${layers[@]}"; do
+    xorriso -osirrox on -indev "$iso" -extract "/$l" "$WORK/layer.squashfs" >/dev/null 2>&1 || die "could not extract $l"
+    unsquashfs -f -q -d "$ROOT" "$WORK/layer.squashfs" >/dev/null || die "unsquashfs $l failed"
+    rm -f "$WORK/layer.squashfs"
+  done
+  [[ -x $ROOT/usr/bin/apt-get ]] || die "the DragonOS root filesystem looks incomplete"
+  mkdir -p "$ROOT/usr/share/attackframe"
+  { echo "base=DragonOS Noble"; echo "iso=$(basename "$iso")"; echo "sha256=${want:-unverified}"; } \
+    > "$ROOT/usr/share/attackframe/base.txt"
+  # live-session leftovers from the DragonOS image
+  mkdir -p "$ROOT/etc"; rm -f "$ROOT/etc/casper.conf" "$ROOT/var/lib/dbus/machine-id"
+  : > "$ROOT/etc/machine-id"
+}
+
+# Third-party apt repos for the SIGINT layer: DragonOS Noble PPA + Kismet
+sigint_repos() {
+  local k=$ROOT/etc/apt/trusted.gpg.d/noble_ppa.gpg
+  if curl -fsSL -m 60 https://alphafox02.github.io/noble_ppa/KEY.gpg | gpg --dearmor > "$k.new" && [[ -s $k.new ]]; then
+    mv "$k.new" "$k"
+  elif [[ -s $AF/KEY.gpg ]]; then
+    gpg --dearmor < "$AF/KEY.gpg" > "$k"; rm -f "$k.new"; warn "DragonOS PPA key from the repo copy (KEY.gpg)"
+  else
+    rm -f "$k.new"; warn "DragonOS PPA key unavailable — PPA skipped"; k=
+  fi
+  [[ -n $k ]] && echo 'deb [signed-by=/etc/apt/trusted.gpg.d/noble_ppa.gpg] https://alphafox02.github.io/noble_ppa ./' \
+    > "$ROOT/etc/apt/sources.list.d/noble_ppa.list"
+  k=$ROOT/usr/share/keyrings/kismet-archive-keyring.gpg
+  if curl -fsSL -m 60 https://www.kismetwireless.net/repos/kismet-release.gpg.key | gpg --dearmor > "$k" && [[ -s $k ]]; then
+    echo "deb [signed-by=/usr/share/keyrings/kismet-archive-keyring.gpg] https://www.kismetwireless.net/repos/apt/release/$SUITE $SUITE main" \
+      > "$ROOT/etc/apt/sources.list.d/kismet.list"
+  else
+    rm -f "$k"; warn "Kismet repo unreachable — Kismet only if the base already has it"
+  fi
+}
+
 # ======================================================================= toolchain
 log "Installing build toolchain"
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends \
   debootstrap squashfs-tools xorriso grub-pc-bin grub-efi-amd64-bin grub-common mtools \
-  dosfstools librsvg2-bin fontconfig curl ca-certificates xz-utils \
+  dosfstools librsvg2-bin fontconfig curl ca-certificates xz-utils gnupg \
   docker.io docker-buildx >/dev/null
 if [[ $TOOLSET != minimal ]] && ! docker info >/dev/null 2>&1; then
   die "can't reach the host Docker daemon — is /var/run/docker.sock mounted? (run ./build.sh, not this script)"
@@ -85,9 +188,14 @@ unmount_all
 rm -rf "$ROOT" "$ISO" "$WORK/ctx-"*
 mkdir -p "$ROOT" "$ISO"
 
-log "debootstrap ubuntu:$SUITE (this takes a few minutes)"
-debootstrap --arch=amd64 --components=main,restricted,universe,multiverse \
-  --cache-dir="$AF/.cache/debootstrap" "$SUITE" "$ROOT" "$MIRROR"
+if [[ $BASE == dragonos ]]; then
+  log "Base: DragonOS Noble (unpacking its live root filesystem)"
+  dragonos_rootfs
+else
+  log "debootstrap ubuntu:$SUITE (this takes a few minutes)"
+  debootstrap --arch=amd64 --components=main,restricted,universe,multiverse \
+    --cache-dir="$AF/.cache/debootstrap" "$SUITE" "$ROOT" "$MIRROR"
+fi
 
 bind /dev "$ROOT/dev"
 bind /dev/pts "$ROOT/dev/pts"
@@ -144,20 +252,39 @@ else
   warn "packages.mozilla.org unreachable — building without Firefox"
 fi
 
+((SIGINT)) && sigint_repos
+
 in_chroot apt-get update -qq
-in_chroot apt-get -y -qq full-upgrade
+if [[ $BASE == dragonos ]]; then
+  # snaps are pinned out on AttackFrame; DragonOS (Lubuntu) ships snapd
+  if in_chroot dpkg -s snapd >/dev/null 2>&1; then
+    log "Removing snapd from the DragonOS base"
+    in_chroot apt-get -y -qq purge snapd || warn "snapd purge failed"
+    rm -rf "$ROOT/snap" "$ROOT/var/snap" "$ROOT/var/lib/snapd"
+  fi
+  # plain upgrade: never let apt remove DragonOS's held / source-built packages
+  in_chroot apt-get -y -qq upgrade
+else
+  in_chroot apt-get -y -qq full-upgrade
+fi
 in_chroot apt-get -y -qq install --no-install-recommends ca-certificates locales apt-utils
 in_chroot locale-gen en_US.UTF-8 >/dev/null
 in_chroot update-locale LANG=en_US.UTF-8
 
 # ======================================================================= packages
-if [[ -z $KERNEL_PKG ]]; then
+if [[ -z $KERNEL_PKG && $BASE == dragonos ]] && ! compgen -G "$ROOT/boot/vmlinuz-*" >/dev/null; then
+  warn "the DragonOS image has no kernel in /boot — adding linux-generic-hwe-24.04"
+  KERNEL_PKG=linux-generic-hwe-24.04
+fi
+if [[ -z $KERNEL_PKG && $BASE == ubuntu ]]; then
   KERNEL_PKG=linux-generic
   [[ $SUITE == noble ]] && KERNEL_PKG=linux-generic-hwe-24.04
 fi
-log "Resolving package lists (kernel: $KERNEL_PKG)"
+log "Resolving package lists (kernel: ${KERNEL_PKG:-from the DragonOS base})"
+# GNOME's GDM drives the session (DragonOS's own LXQt + SDDM stay installed as a fallback)
+echo 'gdm3 shared/default-x-display-manager select gdm3' | in_chroot debconf-set-selections
 pkgs=$(mktemp)
-{ echo "$KERNEL_PKG"; cat "$AF/packages/base.txt" "$AF/packages/desktop.txt"; ((FIREFOX)) && echo firefox; true; } > "$pkgs.in"
+{ [[ -n $KERNEL_PKG ]] && echo "$KERNEL_PKG"; cat "$AF/packages/base.txt" "$AF/packages/desktop.txt"; ((FIREFOX)) && echo firefox; true; } > "$pkgs.in"
 resolve_apt "$pkgs.in" > "$pkgs"
 (( $(wc -l < "$pkgs") >= 50 )) || die "only $(wc -l < "$pkgs") packages resolved — apt in the chroot is broken (check the mirror / sources)"
 log "$(wc -l < "$pkgs") packages selected — installing"
@@ -165,6 +292,33 @@ log "$(wc -l < "$pkgs") packages selected — installing"
 in_chroot apt-get -y install --no-install-recommends $(cat "$pkgs")
 mkdir -p "$ROOT/usr/share/attackframe"
 cp "$pkgs" "$ROOT/usr/share/attackframe/packages.txt"
+
+if [[ -x $ROOT/usr/sbin/gdm3 ]]; then
+  echo /usr/sbin/gdm3 > "$ROOT/etc/X11/default-display-manager"
+  for dm in sddm lightdm; do in_chroot systemctl disable "$dm.service" >/dev/null 2>&1 || true; done
+  ln -sf /usr/lib/systemd/system/gdm.service "$ROOT/etc/systemd/system/display-manager.service"
+  in_chroot update-alternatives --set x-session-manager /usr/bin/gnome-session >/dev/null 2>&1 || true
+fi
+[[ -f $ROOT/usr/share/plymouth/themes/spinner/spinner.plymouth ]] && \
+  in_chroot update-alternatives --set default.plymouth /usr/share/plymouth/themes/spinner/spinner.plymouth >/dev/null 2>&1 || true
+
+# ======================================================================= SIGINT layer
+if ((SIGINT)); then
+  log "Warmachine: resolving SDR / SIGINT / wardriving packages"
+  # Kismet's capture helpers setuid-root for the kismet group (live user is added at boot)
+  printf '%s\n' 'kismet-capture-common kismet-capture-common/install-setuid boolean true' \
+                 'kismet kismet/install-setuid boolean true' \
+                 'wireshark-common wireshark-common/install-setuid boolean true' | in_chroot debconf-set-selections
+  sig=$WORK/sigint.pkgs
+  resolve_sigint "$AF/packages/sigint.txt" > "$sig"
+  log "$(wc -l < "$sig") SIGINT packages selected — installing"
+  # shellcheck disable=SC2046
+  if ! in_chroot apt-get -y install $(cat "$sig"); then
+    warn "batch install failed — installing the SIGINT packages one by one"
+    while read -r p; do in_chroot apt-get -y -qq install "$p" >/dev/null 2>&1 || warn "could not install $p"; done < "$sig"
+  fi
+  cat "$sig" >> "$ROOT/usr/share/attackframe/packages.txt"
+fi
 
 # ======================================================================= overlay
 log "Applying AttackFrame overlay"
@@ -180,6 +334,9 @@ fi
 # Podman-era files (the boxes run on Docker now)
 rm -f "$ROOT/etc/sudoers.d/attackframe-podman" "$ROOT/etc/containers/storage.conf"
 find "$ROOT/etc/sudoers.d" -name 'attackframe-*' -exec chmod 440 {} + 2>/dev/null || true
+((SIGINT)) || rm -f "$ROOT/usr/share/attackframe/sigint.tsv" "$ROOT/usr/local/bin/attackframe-sigint-launchers" \
+  "$ROOT/usr/local/bin/af-wardrive" "$ROOT/usr/local/bin/af-sdr" "$ROOT/usr/local/bin/af-gps" \
+  "$ROOT/etc/kismet/kismet_site.conf" "$ROOT/etc/default/gpsd"
 install -Dm644 "$AF/packages/kali-core.txt" "$ROOT/usr/share/attackframe/kali-core.txt"
 install -Dm644 "$AF/packages/blackarch-core.txt" "$ROOT/usr/share/attackframe/blackarch-core.txt"
 if [[ -d /usr/local/share/fonts/jetbrains-nerd ]]; then
@@ -193,11 +350,13 @@ fi
 VERSION_ID=$(. "$ROOT/usr/lib/os-release"; echo "$VERSION_ID")
 # shellcheck disable=SC1091
 VERSION_CODENAME=$(. "$ROOT/usr/lib/os-release"; echo "$VERSION_CODENAME")
+OSNAME="AttackFrame OS"; BASENOTE=""
+[[ $BASE == dragonos ]] && { OSNAME="AttackFrame OS Warmachine"; BASENOTE=", DragonOS Noble base"; }
 # base-files is Essential: divert without renaming; future upgrades land in .distrib
 in_chroot dpkg-divert --quiet --local --no-rename --divert /usr/lib/os-release.distrib --add /usr/lib/os-release
 cat > "$ROOT/usr/lib/os-release" <<EOF
-NAME="AttackFrame OS"
-PRETTY_NAME="AttackFrame OS ($VERSION_ID, rolling tools)"
+NAME="$OSNAME"
+PRETTY_NAME="$OSNAME ($VERSION_ID$BASENOTE, rolling tools)"
 ID=attackframe
 ID_LIKE="ubuntu debian"
 VERSION_ID="$VERSION_ID"
@@ -215,7 +374,7 @@ export USERNAME="ghost"
 export USERFULLNAME="AttackFrame Operator"
 export HOST="attackframe"
 export BUILD_SYSTEM="Ubuntu"
-export FLAVOUR="AttackFrame"
+export FLAVOUR="AttackFrame${BASENOTE:+ Warmachine}"
 EOF
 # new users get zsh and the operator profile
 cp -rT "$ROOT/usr/share/attackframe/skel" "$ROOT/etc/skel"
@@ -230,6 +389,7 @@ printf '[keyfile]\nunmanaged-devices=none\n' > "$ROOT/etc/NetworkManager/conf.d/
 
 in_chroot systemctl enable attackframe-firstboot.service NetworkManager.service >/dev/null
 in_chroot systemctl set-default graphical.target >/dev/null
+((SIGINT)) && { in_chroot /usr/local/bin/attackframe-sigint-launchers || warn "sigint launchers failed"; }
 in_chroot glib-compile-schemas /usr/share/glib-2.0/schemas
 in_chroot dconf update || true
 
@@ -360,7 +520,7 @@ cp "$ROOT/boot/vmlinuz-$kver" "$ISO/casper/vmlinuz"
 cp "$ROOT/boot/initrd.img-$kver" "$ISO/casper/initrd"
 chroot "$ROOT" dpkg-query -W --showformat='${Package} ${Version}\n' > "$ISO/casper/filesystem.manifest"
 du -sx --block-size=1 "$ROOT" | cut -f1 > "$ISO/casper/filesystem.size"
-echo "AttackFrame OS $(date +%Y.%m.%d) - ubuntu $SUITE amd64" > "$ISO/.disk/info"
+echo "$OSNAME $(date +%Y.%m.%d) - ${BASE/dragonos/DragonOS Noble} $SUITE amd64" > "$ISO/.disk/info"
 touch "$ISO/attackframe"
 
 log "Squashing the root filesystem (zstd -$SQUASHFS_LEVEL)"
@@ -390,19 +550,19 @@ set color_normal=light-cyan/black
 set default=0
 set timeout=8
 
-menuentry "AttackFrame OS  //  live" {
+menuentry "AttackFrame @AFTITLE@  //  live" {
   linux /casper/vmlinuz boot=casper quiet splash ---
   initrd /casper/initrd
 }
-menuentry "AttackFrame OS  //  live (copy to RAM)" {
+menuentry "AttackFrame @AFTITLE@  //  live (copy to RAM)" {
   linux /casper/vmlinuz boot=casper toram quiet splash ---
   initrd /casper/initrd
 }
-menuentry "AttackFrame OS  //  live (persistent: casper-rw partition)" {
+menuentry "AttackFrame @AFTITLE@  //  live (persistent: casper-rw partition)" {
   linux /casper/vmlinuz boot=casper persistent quiet splash ---
   initrd /casper/initrd
 }
-menuentry "AttackFrame OS  //  live (safe graphics)" {
+menuentry "AttackFrame @AFTITLE@  //  live (safe graphics)" {
   linux /casper/vmlinuz boot=casper nomodeset ---
   initrd /casper/initrd
 }
@@ -410,6 +570,8 @@ if [ "$grub_platform" = "efi" ]; then
   menuentry "UEFI firmware settings" { fwsetup }
 fi
 EOF
+AFTITLE=OS; [[ $BASE == dragonos ]] && AFTITLE=Warmachine
+sed -i "s/@AFTITLE@/$AFTITLE/" "$WORK/grub/grub.cfg"
 cp "$WORK/grub/grub.cfg" "$ISO/boot/grub/grub.cfg"
 
 log "Building GRUB (BIOS + UEFI)"
@@ -444,7 +606,7 @@ cp "$efi"/* "$ISO/EFI/BOOT/"
 (cd "$ISO" && find . -type f ! -name md5sum.txt ! -path './casper/filesystem.squashfs' -print0 \
   | xargs -0 md5sum > md5sum.txt)
 
-OUTISO=$AF/out/attackframe-$(date +%Y.%m.%d)-amd64.iso
+OUTISO=$AF/out/attackframe$([[ $BASE == dragonos ]] && echo -warmachine)-$(date +%Y.%m.%d)-amd64.iso
 log "Writing $OUTISO"
 xorriso -as mkisofs -iso-level 3 -full-iso9660-filenames -joliet -joliet-long -rational-rock \
   -volid "ATTACKFRAME" -output "$OUTISO" \

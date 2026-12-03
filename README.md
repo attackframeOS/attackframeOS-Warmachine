@@ -1,4 +1,4 @@
-# AttackFrameOS - Ubuntu Build
+# AttackFrameOS - Warmachine (DragonOS Noble build)
 
 A cyberpunk penetration-testing distro: an **Ubuntu** base with a neon-HUD **GNOME** desktop, and two tool layers that run side by side as **Docker** containers — the full **Kali** repository and the full **BlackArch** repository. All artwork is original.
 
@@ -110,6 +110,10 @@ packages/kali-core.txt         tools baked into the Kali image
 packages/blackarch-core.txt    tools baked into the BlackArch image
 scripts/gen-assets.py          regenerates assets/*.svg
 scripts/gen-wallpapers{,2,3}.py  regenerate the 50-wallpaper pack
+scripts/gen-wallpapers-sigint.py Warmachine SIGINT wallpapers (af-sig-*)
+scripts/gen-sigint-icons.py      SDR / wardriving icons for both icon themes
+scripts/install-sigint.sh        add the Warmachine radio layer to an installed DragonOS Noble
+packages/sigint.txt            SDR / SIGINT / wardriving packages for the host
 scripts/render-wallpapers.sh   renders the pack to 4K PNGs in assets/wallpapers/png/
 assets/                        wallpaper, boot splash, icons (SVG sources)
 profile/airootfs/              files overlaid on the Ubuntu root filesystem
@@ -117,16 +121,70 @@ profile/airootfs/              files overlaid on the Ubuntu root filesystem
 
 Use only on systems you own or are authorised to test.
 
-## For Wardriving
+## Warmachine: DragonOS Noble base (SDR / SIGINT / wardriving)
 
-Add PPA Repo for DragonOS Noble
+This branch builds **AttackFrame Warmachine**. In place of a plain debootstrapped Ubuntu it starts from the **DragonOS Noble** live image (Ubuntu 24.04 + a full SDR stack), puts the AttackFrame GNOME desktop on top, and adds a radio layer. Kali and BlackArch still run as Docker boxes. Radio tools run **natively** on the host, because they need USB radios, GPS and low latency. When a tool exists both natively and in a box, the native one wins.
 
+```bash
+./build.sh                                   # BASE=dragonos SIGINT=1 TOOLSET=core
+DRAGONOS_ISO=.cache/dragonos/DragonOS_Noble_R9.iso ./build.sh   # reuse an ISO you already downloaded
+BASE=ubuntu ./build.sh                       # the original Ubuntu AttackFrame
 ```
-curl -s --compressed "https://alphafox02.github.io/noble_ppa/KEY.gpg" | gpg --dearmor | sudo tee /etc/apt/trusted.gpg.d/noble_ppa.gpg >/dev/null
-sudo curl -s --compressed -o /etc/apt/sources.list.d/noble_ppa.list "https://alphafox02.github.io/noble_ppa/noble_ppa.list"
-sudo apt update
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `BASE` | `dragonos` | `dragonos` = unpack the DragonOS Noble ISO's root filesystem · `ubuntu` = debootstrap |
+| `SIGINT` | `1` | install `packages/sigint.txt` + the Warmachine tools, icons and launchers |
+| `DRAGONOS_URL` | SourceForge `DragonOS_Noble_R9.iso` | where to download the base ISO (cached in `.cache/dragonos/`, resumable) |
+| `DRAGONOS_ISO` | — | use a local ISO instead (must be inside this repo) |
+| `DRAGONOS_SHA256` | published `.sha256` | expected checksum; the build stops on a mismatch |
+
+Budget about **100 GB** free disk: a 4 GB ISO, a ~15 GB DragonOS root, GNOME and the two tool images. With `BASE=dragonos` the kernel comes from DragonOS. GDM + GNOME become the default session, and DragonOS's LXQt session stays installed as a fallback. snapd is removed and Firefox comes from Mozilla's apt repo, as on the Ubuntu build. Output: `out/attackframe-warmachine-<date>-amd64.iso`.
+
+**Packages** (`packages/sigint.txt`) come from Ubuntu noble, the **DragonOS Noble PPA** (`alphafox02.github.io/noble_ppa`: SDR++, SDRangel, gqrx, FALCON, JTDX, QLog, SDRconnect …) and the **Kismet** repo. Each line can name a binary. If DragonOS already built that binary from source, the apt package is skipped so the source build isn't shadowed.
+
+| Folder | Tools (launchers appear only for what's installed — `profile/airootfs/usr/share/attackframe/sigint.tsv`) |
+| --- | --- |
+| `11 // SDR` | Gqrx, SDR++, SDRangel, CubicSDR, GNU Radio Companion, Inspectrum, URH, CyberEther, SDRconnect, SDRReceiver, HackRF tools, Spectrum Sweep, SoapySDR probe, SDR Doctor |
+| `12 // WARDRIVE` | Wardrive, Kismet Web UI, GPS Status, WiGLE Export, Airodump-ng, Wavemon, horst, hcxdumptool, Ubertooth, BTScanner, GpsPrune, Viking |
+| `13 // SIGINT` | rtl_433, dump1090, multimon-ng, Dire Wolf, gr-gsm, FALCON, LTE Cell Scanner, SDRTrunk, DSD-FME, Kalibrate, AIS-catcher, welle.io |
+| `14 // HAM+SAT` | SatDump, Gpredict, GNSS-SDR, WSJT-X, JTDX, JS8Call, Fldigi, QSSTV, QLog, CHIRP, Xastir, FreeDV |
+
+DragonOS's own menu entries for the same programs are hidden in GNOME only (LXQt keeps them). The icon themes also cover the upstream icon names (`gqrx`, `sdrpp`, `gnuradio-grc`, `wsjtx_icon` …), so stock launchers match the look too.
+
+### Radio commands
+
+| Command | What it does |
+| --- | --- |
+| `af-sdr` | list connected SDRs / GPS / Wi-Fi (monitor-capable?) / Bluetooth, driver + group checks |
+| `af-sdr test` | each radio's self-test: `rtl_test`, `hackrf_info`, `airspy_info`, `bladeRF-cli`, `LimeUtil`, `uhd_find_devices`, `SoapySDRUtil` |
+| `af-sdr fix` | blacklist the DVB-T driver that grabs RTL-SDR sticks, reload udev, add you to `plugdev`/`dialout`/`wireshark`/`kismet` |
+| `af-sdr sweep 400:470` | wideband survey to `~/sigint/sweeps/*.csv` (`hackrf_sweep`, else `rtl_power`) |
+| `af-gps` | point gpsd at a USB GPS and show `cgps`; `af-gps fix` prints a one-line position |
+| `af-wardrive start [-i wlan1] [-b] [-r] [-a] [-n name]` | Kismet session with GPS in `~/wardrive/<date>`. Wi-Fi radios are picked automatically, never your uplink. Optional Bluetooth, rtl_433 and ADS-B sources |
+| `af-wardrive stop` | stop Kismet and export **WiGLE CSV** (`.csv.gz`), **KML** and pcapng |
+| `af-wardrive status` / `ui` | live device count + GPS fix / open the Kismet web UI (login pre-seeded, in `~/.config/attackframe/kismet-web.txt`) |
+| `af-wardrive export all --upload` | re-export every session; `--upload` sends the CSVs to your WiGLE account (`WIGLE_API_NAME`, `WIGLE_API_TOKEN`) |
+
+Kismet's web UI listens on localhost only (`/etc/kismet/kismet_site.conf`). gpsd picks up USB receivers on hotplug (`/etc/default/gpsd`). The live user `ghost` is added to `plugdev`, `dialout`, `bluetooth`, `wireshark` and `kismet` at boot.
+
+### Already running DragonOS Noble?
+
+Add the layer without rebuilding:
+
+```bash
+sudo ./scripts/install-sigint.sh                     # PPA + Kismet repo, packages, tools, icons, wallpapers, launchers
+sudo ./scripts/install-sigint.sh --wallpaper af-sig-warmachine
+sudo ./scripts/install-sigint.sh --assets-only       # just icons, wallpapers, launchers
 ```
 
+### Artwork
+
+- `scripts/gen-sigint-icons.py`: 49 radio-tool icons plus 4 folder badges (SD, WD, SI, HS) for both the Neon and Ghost themes. Previews are in `assets/icon-themes/preview-SIGINT-*.png`.
+- `scripts/gen-wallpapers-sigint.py`: 14 wallpapers (`af-sig-*`): Warmachine (the new default), Waterfall, Spectrum, Constellation, ADS-B Scope, Wardrive Map, Orbits, Yagi, Tuning Dial, Smith Chart, Cell Survey, Decode Wall, Oscilloscope and BLE Swarm. Callsigns, SSIDs and readings in them are made up.
+- `scripts/render-wallpapers.sh` regenerates everything and renders 4K PNGs.
+
+Only capture, decode or transmit where you are licensed and permitted to. Wardrive only where surveying is lawful, and treat the data you collect accordingly.
 
 ## Console
 

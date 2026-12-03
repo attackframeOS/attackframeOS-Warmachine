@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# AttackFrame Warmachine — app-grid launchers for the SDR / SIGINT / wardriving tools.
+#
+#   * one afsig-<id>.desktop per tool in sigint.tsv that is installed, filed into the
+#     folders 11 // SDR … 14 // HAM+SAT with the af-sig-* icons
+#   * hides DragonOS's own launcher for the same program in GNOME only (NotShowIn=GNOME
+#     override in /usr/local/share/applications), so the grid has no duplicates while
+#     the LXQt session keeps its stock menu
+#
+# Run by attackframe-firstboot; safe to re-run (sudo attackframe-sigint-launchers).
+# Uses the afsig- prefix because attackframe-launchers deletes af-*.desktop on each run.
+set -uo pipefail
+TSV=${AF_SIGINT_TSV:-/usr/share/attackframe/sigint.tsv}
+OUT=${AF_APPS_DIR:-/usr/share/applications}
+OVR=${AF_OVERRIDE_DIR:-/usr/local/share/applications}
+PATH=/usr/local/bin:/usr/local/sbin:/usr/bin:/usr/sbin:/bin:/sbin:/opt/bin
+MARK=X-AttackFrame-Hidden
+
+[[ -r $TSV ]] || { echo "attackframe-sigint-launchers: $TSV missing" >&2; exit 1; }
+mkdir -p "$OUT" "$OVR"
+rm -f "$OUT"/afsig-*.desktop
+grep -l "^$MARK=true" "$OVR"/*.desktop 2>/dev/null | xargs -r rm -f
+
+term() {   # term <title> <shell command>
+  printf 'gnome-terminal --title="%s // WARMACHINE" -- zsh -ic "%s; exec zsh"' "$1" "$2"
+}
+
+hide_upstream() {   # hide_upstream <binary basename>
+  local f exe
+  for f in /usr/share/applications/*.desktop; do
+    [[ -f $f ]] || continue
+    # first word of Exec= that isn't "env" or a VAR=value assignment
+    exe=$(sed -n 's/^Exec=//p' "$f" | head -1 | awk '{for (i = 1; i <= NF; i++) if ($i != "env" && $i !~ /=/) { print $i; exit }}')
+    exe=${exe##*/}
+    [[ $exe == "$1" ]] || continue
+    [[ -e $OVR/${f##*/} ]] && ! grep -q "^$MARK=true" "$OVR/${f##*/}" && continue   # someone else's override
+    awk -v mark="$MARK" '
+      /^\[/ { sec = $0 }
+      sec == "[Desktop Entry]" && /^(NotShowIn|OnlyShowIn)=/ { next }
+      { print }
+      $0 == "[Desktop Entry]" && !done { print "NotShowIn=GNOME;"; print mark "=true"; done = 1 }
+    ' "$f" > "$OVR/${f##*/}"
+  done
+}
+
+n=0
+while IFS=$'\t' read -r id cat mode cmds name desc icon; do
+  [[ -z $id || $id == \#* ]] && continue
+  cmd=
+  IFS='|' read -ra alts <<< "$cmds"
+  for c in "${alts[@]}"; do
+    command -v "${c%% *}" >/dev/null 2>&1 && { cmd=$c; break; }
+  done
+  [[ -n $cmd ]] || continue
+  bin=${cmd%% *}
+  case $mode in
+    gui)  exec_line=$cmd ;;
+    term) exec_line=$(term "$name" "$cmd") ;;
+    *)    exec_line=$(term "$name" "af-tool-intro $bin") ;;
+  esac
+  cat > "$OUT/afsig-$id.desktop" <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=$name
+Comment=$desc
+Exec=$exec_line
+Icon=af-sig-$icon
+Terminal=false
+Categories=Network;HamRadio;X-AttackFrame-$cat;
+Keywords=attackframe;warmachine;sdr;sigint;wardrive;$id;
+DESKTOP
+  [[ $mode == gui && $bin != af-* ]] && hide_upstream "${bin##*/}"
+  n=$((n + 1))
+done < "$TSV"
+
+update-desktop-database -q "$OUT" 2>/dev/null || true
+update-desktop-database -q "$OVR" 2>/dev/null || true
+echo "attackframe-sigint-launchers: $n radio tool launchers"

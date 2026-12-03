@@ -1,0 +1,63 @@
+# AttackFrame Warmachine — SDR / SIGINT / wardriving tools on the DragonOS host.
+# These run natively (not in the Kali/BlackArch boxes): they need USB radios, GPS and low latency.
+# id	category	mode	commands	name	description	icon
+#   category: SDR | Wardrive | SIGINT | HamSat   (app-grid folders 11-14)
+#   mode:     gui  = launch directly
+#             cli  = AttackFrame terminal showing the tool's help, then a shell
+#             term = run the (interactive/TUI) command in a terminal, shell afterwards
+#   commands: alternatives separated by |, the first one on the PATH is used
+#   icon:     af-sig-<icon> from the AttackFrame icon themes (scripts/gen-sigint-icons.py)
+# ---- 11 // SDR
+gqrx	SDR	gui	gqrx	Gqrx	AM/FM/SSB receiver with FFT waterfall	gqrx
+sdrpp	SDR	gui	sdrpp	SDR++	Fast cross-platform SDR receiver	sdrpp
+sdrangel	SDR	gui	sdrangel	SDRangel	Multi-device SDR Rx/Tx with built-in decoders	sdrangel
+cubicsdr	SDR	gui	CubicSDR	CubicSDR	SoapySDR receiver with waterfall	cubicsdr
+gnuradio	SDR	gui	gnuradio-companion	GNU Radio Companion	Build signal-processing flowgraphs	gnuradio
+inspectrum	SDR	gui	inspectrum	Inspectrum	Offline analysis of recorded IQ	inspectrum
+urh	SDR	gui	urh	Universal Radio Hacker	Investigate and replay wireless protocols	urh
+cyberether	SDR	gui	cyberether	CyberEther	GPU spectrum and signal visualiser	cyberether
+sdrconnect	SDR	gui	SDRconnect|sdrconnect	SDRconnect	SDRplay receiver application	sdrconnect
+sdrreceiver	SDR	gui	SDRReceiver|sdrreceiver	SDRReceiver	Multi-VFO receiver feeding decoders	sdrreceiver
+hackrf	SDR	cli	hackrf_info	HackRF Tools	hackrf_info, hackrf_transfer, hackrf_sweep	hackrf
+spectrum-sweep	SDR	term	af-sdr sweep	Spectrum Sweep	Wideband hackrf_sweep / rtl_power survey to CSV	spectrum
+soapy	SDR	term	SoapySDRUtil --find	SoapySDR Probe	List every radio SoapySDR can open	soapy
+sdr-doctor	SDR	term	af-sdr	SDR Doctor	Detect radios, fix DVB driver + udev, test them	sdr-doctor
+# ---- 12 // WARDRIVE
+wardrive	Wardrive	term	af-wardrive menu	Wardrive	Kismet + GPS drive session, WiGLE/KML export	wardrive
+kismet-ui	Wardrive	gui	af-wardrive ui	Kismet Web UI	Open the Kismet dashboard (starts Kismet if needed)	kismet
+gps	Wardrive	term	af-gps	GPS Status	gpsd fix, satellites and position (cgps)	gps
+wigle-export	Wardrive	term	af-wardrive export	WiGLE Export	Convert drive logs to WiGLE CSV, KML and pcap	wigle
+airodump	Wardrive	cli	airodump-ng	Airodump-ng	802.11 capture and AP/client listing	airodump
+wavemon	Wardrive	term	wavemon	Wavemon	Live Wi-Fi link and scan monitor	wavemon
+horst	Wardrive	cli	horst	horst	Wi-Fi channel and station analyser	horst
+hcxdumptool	Wardrive	cli	hcxdumptool	hcxdumptool	PMKID / EAPOL capture	hcxdumptool
+ubertooth	Wardrive	cli	ubertooth-util	Ubertooth	Bluetooth / BLE sniffing	ubertooth
+btscanner	Wardrive	term	btscanner	BTScanner	Classic Bluetooth device discovery	btscanner
+gpsprune	Wardrive	gui	gpsprune	GpsPrune	View and edit drive tracks	gpsprune
+viking	Wardrive	gui	viking	Viking	GPS track and map viewer	viking
+# ---- 13 // SIGINT
+rtl433	SIGINT	cli	rtl_433	rtl_433	ISM sensor, TPMS and remote decoder	rtl433
+adsb	SIGINT	cli	dump1090-fa|dump1090-mutability|dump1090	dump1090	ADS-B / Mode S aircraft decoder	adsb
+multimon	SIGINT	cli	multimon-ng	multimon-ng	POCSAG, FLEX, DTMF, AFSK decoder	pager
+direwolf	SIGINT	cli	direwolf	Dire Wolf	APRS / AX.25 soundcard TNC	direwolf
+grgsm	SIGINT	cli	grgsm_livemon|grgsm_scanner	gr-gsm	GSM broadcast channel monitor (passive)	gsm
+falcon	SIGINT	gui	FalconGUI|falcon	FALCON	LTE control-channel analyser	lte
+lte-scan	SIGINT	cli	CellSearch|LTE-Cell-Scanner	LTE Cell Scanner	Find LTE cells and their PCI	lte
+sdrtrunk	SIGINT	gui	sdrtrunk|/opt/sdrtrunk/bin/sdrtrunk	SDRTrunk	P25 / DMR / trunked radio decoder	sdrtrunk
+dsd	SIGINT	cli	dsd-fme|dsd	DSD-FME	Digital voice decoder (DMR, P25, NXDN)	dsd
+kalibrate	SIGINT	cli	kal	Kalibrate	Measure SDR clock error against GSM	kalibrate
+ais	SIGINT	cli	AIS-catcher|rtl_ais	AIS-catcher	Marine AIS vessel decoder	ais
+welle	SIGINT	gui	welle-io	welle.io	DAB / DAB+ digital radio	dab
+# ---- 14 // HAM+SAT
+satdump	HamSat	gui	satdump-ui|satdump	SatDump	Weather and imaging satellite decoder	satdump
+gpredict	HamSat	gui	gpredict	Gpredict	Satellite tracking and pass prediction	gpredict
+gnss-sdr	HamSat	cli	gnss-sdr	GNSS-SDR	Software GPS / Galileo receiver	gnss
+wsjtx	HamSat	gui	wsjtx	WSJT-X	FT8 / FT4 / WSPR weak-signal modes	wsjtx
+jtdx	HamSat	gui	jtdx	JTDX	FT8 / JT65 decoder	jtdx
+js8call	HamSat	gui	js8call	JS8Call	Keyboard messaging over JS8	js8call
+fldigi	HamSat	gui	fldigi	Fldigi	PSK, RTTY, CW and other digital modes	fldigi
+qsstv	HamSat	gui	qsstv	QSSTV	Slow-scan TV images	qsstv
+qlog	HamSat	gui	qlog	QLog	Amateur radio logbook	qlog
+chirp	HamSat	gui	chirp|chirpw	CHIRP	Program handheld radio memories	chirp
+xastir	HamSat	gui	xastir	Xastir	APRS map and station client	xastir
+freedv	HamSat	gui	freedv	FreeDV	Digital voice for HF	freedv
